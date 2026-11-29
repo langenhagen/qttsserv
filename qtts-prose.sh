@@ -218,10 +218,15 @@ if [ -n "$extra_prompt" ]; then
 fi
 
 printf 'Converting to prose with %s at %s effort: %s\n' "$claude_model" "$thinking_effort" "$prose_file"
+# Isolate the rewrite from personal settings, hooks, and CLAUDE.md rules.
 printf '%s\n' "$text" | claude --print \
     --model "$claude_model" \
     --effort "$thinking_effort" \
-    "$prompt" >"$prose_file"
+    --setting-sources '' \
+    --system-prompt "$prompt" \
+    --tools '' \
+    --disable-slash-commands \
+    --no-session-persistence >"$prose_file"
 
 [ -s "$prose_file" ] || die "claude produced no output for $prose_file"
 
