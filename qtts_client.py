@@ -108,6 +108,10 @@ SERVER_SCRIPT = Path(__file__).resolve().parent / "qtts_server.py"
 # First start downloads the model if it is not cached yet.
 STARTUP_TIMEOUT_S = 300
 STARTUP_POLL_INTERVAL_S = 0.1
+# Control commands get a quick reply. A speak request may wait for a cold model
+# download before its hello, so give that read as long as a server start.
+COMMAND_TIMEOUT_S = 10.0
+HELLO_TIMEOUT_S = STARTUP_TIMEOUT_S
 TRAILING_SILENCE_S = 0.3
 FLOAT32_BYTES = 4
 # Seconds of audio to collect before playback starts; see --prebuffer.
@@ -213,7 +217,8 @@ def connect_or_start_server(model: str) -> socket.socket:
 def _send_command(command: str) -> bool:
     """Send command to the running server and wait for its reply.
 
-    Return False, without starting a server, if none is running.
+    Return False, without starting a server, if none is running. A server that
+    does not reply in time is an error, not a missing server.
     """
     try:
         sock = _connect()
@@ -221,8 +226,15 @@ def _send_command(command: str) -> bool:
         print("qtts: server is not running", file=sys.stderr)
         return False
     with sock, sock.makefile("rb") as rfile:
-        send_frame(sock, {"command": command})
-        read_frame(rfile)
+        sock.settimeout(COMMAND_TIMEOUT_S)
+        try:
+            send_frame(sock, {"command": command})
+            read_frame(rfile)
+        except TimeoutError:
+            sys.exit(
+                f"qtts: no reply to {command} in {COMMAND_TIMEOUT_S:g} s, "
+                f"see {LOG_PATH}",
+            )
     return True
 
 
@@ -463,7 +475,17 @@ def speak(
         sock.makefile("rb") as rfile,
     ):
         send_frame(sock, request)
-        hello = _next_frame(rfile)[0]
+        sock.settimeout(HELLO_TIMEOUT_S)
+        try:
+            hello = _next_frame(rfile)[0]
+        except TimeoutError:
+            sys.exit(
+                f"qtts: no reply from the server in {HELLO_TIMEOUT_S:g} s, "
+                f"see {LOG_PATH}",
+            )
+        finally:
+            # The frames that follow can take minutes of generation.
+            sock.settimeout(None)
         # A new request can cancel this one while it still waits for the model.
         if hello["type"] == "stopped":
             print("qtts: canceled by another qtts call", file=sys.stderr)
