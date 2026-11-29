@@ -19,7 +19,9 @@ Any number of clients can be connected at once. Requests (client -> server):
     {"command": "text", "text": "..."}  zero or more, after "speak"
     {"command": "finish"}              once, after the last "text"
     {"command": "stop_playback"}
-    {"command": "stop"}
+    {"command": "stop_server"}
+
+Control commands send no reply; the client closes after sending one.
 
 A null ref_audio speaks in a random voice; no voice is cloned. A non-null
 instruct instead describes a new voice for the VoiceDesign model to speak in;
@@ -47,11 +49,6 @@ playback ends, and then closes it. Each "speak" request waits for its turn. A
 "stop_playback" request sends {"type": "stopped"} to every open "speak"
 connection, at any point of the sequence above, even after "done", and those
 clients stop at once.
-
-Responses to "stop_playback": {"type": "done"}, after the server has sent
-{"type": "stopped"} to every open "speak" connection.
-
-Responses to "stop": {"type": "done"}, then the server exits.
 """
 
 import json

@@ -107,9 +107,8 @@ SERVER_SCRIPT = Path(__file__).resolve().parent / "qtts_server.py"
 # First start downloads the model if it is not cached yet.
 STARTUP_TIMEOUT_S = 300
 STARTUP_POLL_INTERVAL_S = 0.1
-# Control commands get a quick reply. A speak request may wait for a cold model
-# download before its hello, so give that read as long as a server start.
-COMMAND_TIMEOUT_S = 10.0
+# A speak request may wait for a cold model download before its hello, so give
+# that read as long as a server start.
 HELLO_TIMEOUT_S = STARTUP_TIMEOUT_S
 # How long a queued request may wait for its turn before the client gives up.
 QUEUE_TIMEOUT_S = 180.0
@@ -223,39 +222,31 @@ def connect_or_start_server(model: str) -> socket.socket:
 
 
 def _send_command(command: str) -> bool:
-    """Send command to the running server and wait for its reply.
+    """Send one control command to the running server.
 
-    Return False, without starting a server, if none is running. A server that
-    does not reply in time is an error, not a missing server.
+    Return False, without starting a server, if none is running. Control
+    commands get no reply, so the client closes once the frame is sent.
     """
     try:
         sock = _connect()
     except FileNotFoundError, ConnectionRefusedError:
         print("qtts: server is not running", file=sys.stderr)
         return False
-    with sock, sock.makefile("rb") as rfile:
-        sock.settimeout(COMMAND_TIMEOUT_S)
-        try:
-            send_frame(sock, {"command": command})
-            read_frame(rfile)
-        except TimeoutError:
-            sys.exit(
-                f"qtts: no reply to {command} in {COMMAND_TIMEOUT_S:g} s, "
-                f"see {LOG_PATH}",
-            )
+    with sock:
+        send_frame(sock, {"command": command})
     return True
 
 
 def stop_server() -> None:
     """Ask the running server to exit; do nothing if none is running."""
-    if _send_command("stop"):
-        print("qtts: server stopped", file=sys.stderr)
+    if _send_command("stop_server"):
+        print("qtts: server stop request sent", file=sys.stderr)
 
 
 def stop_playback() -> None:
     """Stop every running qtts call, if any; the server keeps running."""
     if _send_command("stop_playback"):
-        print("qtts: playback stopped", file=sys.stderr)
+        print("qtts: playback stop request sent", file=sys.stderr)
 
 
 def _next_frame(rfile: io.BufferedIOBase) -> tuple[dict[str, Any], bytes]:

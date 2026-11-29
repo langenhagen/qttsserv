@@ -396,17 +396,13 @@ class QttsServer:
             request = await _read_request(reader)
             if request is None:
                 return
-            if request["command"] == "stop":
+            if request["command"] == "stop_server":
                 logger.info("stop requested")
-                writer.write(encode_frame({"type": "done"}))
-                await writer.drain()
                 self.stop_requested.set()
                 return
             if request["command"] == "stop_playback":
                 logger.info("stop playback requested")
                 self._stop_all()
-                writer.write(encode_frame({"type": "done"}))
-                await writer.drain()
                 return
             await self._serve_speak(request, reader, writer)
         except ConnectionError:
@@ -432,7 +428,9 @@ def _acquire_single_instance_lock() -> IO[str] | None:
 
 
 async def _serve(model_id: str) -> None:
-    """Load the model, then serve clients until a "stop" request, SIGTERM, or Ctrl-C."""
+    """Load the model, then serve clients until a "stop_server" request, SIGTERM,
+    or Ctrl-C.
+    """
     loop = asyncio.get_running_loop()
     stop_requested = asyncio.Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
