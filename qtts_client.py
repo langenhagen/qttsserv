@@ -129,7 +129,7 @@ MP3_WRITE_OPTIONS: dict[str, Any] = {
 def _soundfile_write_options(out_file: Path) -> dict[str, Any]:
     """Return the encoder options for an output file's format."""
     if out_file.suffix.lower() == ".mp3":
-        return dict(MP3_WRITE_OPTIONS)
+        return MP3_WRITE_OPTIONS.copy()
     return {}
 
 
@@ -149,7 +149,12 @@ def _clipboard_read_command() -> list[str]:
 
 def read_clipboard() -> str:
     """Return the text currently stored in the clipboard."""
-    return subprocess.check_output(_clipboard_read_command(), text=True)
+    # Ruff S603 subprocess-without-shell-equals-true: validate subprocess input.
+    # Bandit B603 subprocess_without_shell_equals_true: untrusted input risk.
+    return subprocess.check_output(  # noqa: S603  # nosec B603
+        _clipboard_read_command(),
+        text=True,
+    )
 
 
 def _stdin_pieces() -> Iterator[str]:
@@ -187,7 +192,9 @@ def _start_server(model: str) -> subprocess.Popen[bytes]:
     ensure_state_dir()
     print(f"qtts: starting server, log: {LOG_PATH}", file=sys.stderr)
     with LOG_PATH.open("ab") as log_file:
-        return subprocess.Popen(
+        # Ruff S603 subprocess-without-shell-equals-true: validate subprocess input.
+        # Bandit B603 subprocess_without_shell_equals_true: untrusted input risk.
+        return subprocess.Popen(  # noqa: S603  # nosec B603
             [sys.executable, str(SERVER_SCRIPT), "--model", model],
             stdin=subprocess.DEVNULL,
             stdout=log_file,
@@ -292,31 +299,8 @@ class _Player:
     finish(). While the server falls behind, the callback plays silence.
     """
 
-    def __init__(
-        self,
-        sample_rate: int,
-        prebuffer_s: float,
-        on_finished: Callable[[], None],
-    ) -> None:
-        """Open the output stream; on_finished runs once playback has ended."""
-        import sounddevice as sd  # noqa: PLC0415 - lazy: loads PortAudio
-
-        self._callback_stop = sd.CallbackStop
-        self._sample_rate = sample_rate
-        self._prebuffer_bytes = int(sample_rate * prebuffer_s) * FLOAT32_BYTES
-        self._buffer = bytearray()
-        self._lock = threading.Lock()
-        self._finishing = False
-        self._started = False
-        self._stream = sd.RawOutputStream(
-            samplerate=sample_rate,
-            channels=1,
-            dtype="float32",
-            callback=self._callback,
-            finished_callback=on_finished,
-        )
-
     # Any: sounddevice's cffi buffer and structs.
+    # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
     def _callback(
         self,
         outdata: Any,  # noqa: ANN401
@@ -333,6 +317,31 @@ class _Player:
         outdata[size:] = bytes(len(outdata) - size)
         if drained:
             raise self._callback_stop
+
+    def __init__(
+        self,
+        sample_rate: int,
+        prebuffer_s: float,
+        on_finished: Callable[[], None],
+    ) -> None:
+        """Open the output stream; on_finished runs once playback has ended."""
+        # PLC0415 import should be at the top-level of a file.
+        import sounddevice as sd  # noqa: PLC0415 - lazy: loads PortAudio
+
+        self._callback_stop = sd.CallbackStop
+        self._sample_rate = sample_rate
+        self._prebuffer_bytes = int(sample_rate * prebuffer_s) * FLOAT32_BYTES
+        self._buffer = bytearray()
+        self._lock = threading.Lock()
+        self._finishing = False
+        self._started = False
+        self._stream = sd.RawOutputStream(
+            samplerate=sample_rate,
+            channels=1,
+            dtype="float32",
+            callback=self._callback,
+            finished_callback=on_finished,
+        )
 
     def _start_once(self) -> None:
         """Start the stream unless it has started already."""
@@ -396,6 +405,7 @@ def _write(
     verbose: bool,
 ) -> None:
     """Write the frames to outfile instead of playing them."""
+    # PLC0415 import should be at the top-level of a file.
     import numpy as np  # noqa: PLC0415 - lazy: only --out-file needs it
 
     while True:
@@ -523,6 +533,7 @@ def speak(
         player: _Player | None = None
         try:
             if out_file is not None:
+                # PLC0415 import should be at the top-level of a file.
                 import soundfile as sf  # noqa: PLC0415 - lazy: only --out-file needs it
 
                 with sf.SoundFile(

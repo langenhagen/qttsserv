@@ -85,9 +85,11 @@ def _release_cached_memory() -> None:
 
 
 # Any: an mlx-audio model, whose class depends on the model ID.
+# ANN401 Dynamically typed expressions (typing.Any) are disallowed.
 def _load_model(model_id: str) -> Any:  # noqa: ANN401 - see above
     """Load a Qwen3-TTS model with mlx-audio and warm it up."""
     # Importing MLX and mlx-audio takes seconds.
+    # PLC0415 import should be at the top-level of a file.
     from mlx_audio.tts.utils import load  # noqa: PLC0415 - see comment above
 
     logger.info("loading model %s", model_id)
@@ -106,6 +108,7 @@ def _load_model(model_id: str) -> Any:  # noqa: ANN401 - see above
 
 def _seed(seed: int) -> None:
     """Make the next generations reproducible."""
+    # PLC0415 import should be at the top-level of a file.
     import mlx.core as mx  # noqa: PLC0415 - loaded by _load_model() already
 
     mx.random.seed(seed)
@@ -113,6 +116,7 @@ def _seed(seed: int) -> None:
 
 # Any: see _load_model.
 def _start_chunk(
+    # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
     model: Any,  # noqa: ANN401
     chunk: str,
     request: dict[str, Any],
@@ -133,6 +137,7 @@ def _start_chunk(
 
 def _next_audio(results: Iterator[Any]) -> bytes | None:
     """Generate the next audio piece as mono float32 PCM; None after the last one."""
+    # PLC0415 import should be at the top-level of a file.
     import numpy as np  # noqa: PLC0415 - loaded with mlx-audio already
 
     result = next(results, None)
@@ -169,6 +174,7 @@ class QttsServer:
     def __init__(
         self,
         model_id: str,
+        # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
         model: Any,  # noqa: ANN401
         executor: ThreadPoolExecutor,
         stop_requested: asyncio.Event,
@@ -183,6 +189,7 @@ class QttsServer:
         self.sessions: set[_Session] = set()
 
     # Any: whatever function returns.
+    # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
     async def run_mlx(
         self,
         function: Callable[..., Any],
@@ -192,6 +199,7 @@ class QttsServer:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self.executor, function, *args)
 
+    # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
     def model_for(self, model_id: str) -> Any:  # noqa: ANN401 - see __init__
         """Return the model model_id, replacing the loaded model if it differs.
 
@@ -209,36 +217,6 @@ class QttsServer:
             self.model = _load_model(model_id)
             self.model_id = model_id
         return self.model
-
-    async def handle_client(
-        self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-    ) -> None:
-        """Read the client's request and dispatch on its command."""
-        try:
-            request = await _read_request(reader)
-            if request is None:
-                return
-            if request["command"] == "stop":
-                logger.info("stop requested")
-                writer.write(encode_frame({"type": "done"}))
-                await writer.drain()
-                self.stop_requested.set()
-                return
-            if request["command"] == "stop_playback":
-                logger.info("stop playback requested")
-                self._stop_all()
-                writer.write(encode_frame({"type": "done"}))
-                await writer.drain()
-                return
-            await self._serve_speak(request, reader, writer)
-        except ConnectionError:
-            logger.info("client disconnected, generation aborted")
-        finally:
-            writer.close()
-            with suppress(ConnectionError):
-                await writer.wait_closed()
 
     def _stop_all(self) -> None:
         """Stop every request and tell its client to stop playing.
@@ -286,36 +264,6 @@ class QttsServer:
             if not text_ended:
                 await text_queue.put(None)
 
-    async def _serve_speak(
-        self,
-        request: dict[str, Any],
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-    ) -> None:
-        """Wait for this request's turn, generate it, and wait for its playback."""
-        session = _Session(writer)
-        self.sessions.add(session)
-        text_queue: asyncio.Queue[str | None] = asyncio.Queue()
-        session.text_queue = text_queue
-        collector = asyncio.create_task(self._collect_text(reader, text_queue))
-        try:
-            await self._send(session, {"type": "queued"})
-            if session.stopped:
-                return
-            async with self.generation_lock:
-                # "stop_playback" may have arrived while this one waited.
-                if session.stopped:
-                    return
-                await self._generate(session, request, text_queue)
-                # The client hangs up when its playback ends. Hold the lock
-                # until then, so spoken requests do not overlap.
-                await collector
-        finally:
-            collector.cancel()
-            with suppress(asyncio.CancelledError):
-                await collector
-            self.sessions.discard(session)
-
     async def _send(
         self,
         session: _Session,
@@ -329,6 +277,7 @@ class QttsServer:
     async def _emit_chunk(
         self,
         session: _Session,
+        # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
         model: Any,  # noqa: ANN401 - see _load_model
         request: dict[str, Any],
         index: int,
@@ -371,6 +320,7 @@ class QttsServer:
             try:
                 model = await self.run_mlx(self.model_for, request["model"])
             # Report any load error, e.g. a mistyped model ID, to the client.
+            # broad-exception-caught: report the load failure to the client.
             except Exception as error:  # pylint: disable=broad-exception-caught
                 logger.exception("loading model %s failed", request["model"])
                 await self._send(session, {"type": "error", "message": str(error)})
@@ -405,6 +355,66 @@ class QttsServer:
             logger.info("speak: done (%d chunks)", index)
         finally:
             await self.run_mlx(_release_cached_memory)
+
+    async def _serve_speak(
+        self,
+        request: dict[str, Any],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Wait for this request's turn, generate it, and wait for its playback."""
+        session = _Session(writer)
+        self.sessions.add(session)
+        text_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        session.text_queue = text_queue
+        collector = asyncio.create_task(self._collect_text(reader, text_queue))
+        try:
+            await self._send(session, {"type": "queued"})
+            if session.stopped:
+                return
+            async with self.generation_lock:
+                # "stop_playback" may have arrived while this one waited.
+                if session.stopped:
+                    return
+                await self._generate(session, request, text_queue)
+                # The client hangs up when its playback ends. Hold the lock
+                # until then, so spoken requests do not overlap.
+                await collector
+        finally:
+            collector.cancel()
+            with suppress(asyncio.CancelledError):
+                await collector
+            self.sessions.discard(session)
+
+    async def handle_client(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Read the client's request and dispatch on its command."""
+        try:
+            request = await _read_request(reader)
+            if request is None:
+                return
+            if request["command"] == "stop":
+                logger.info("stop requested")
+                writer.write(encode_frame({"type": "done"}))
+                await writer.drain()
+                self.stop_requested.set()
+                return
+            if request["command"] == "stop_playback":
+                logger.info("stop playback requested")
+                self._stop_all()
+                writer.write(encode_frame({"type": "done"}))
+                await writer.drain()
+                return
+            await self._serve_speak(request, reader, writer)
+        except ConnectionError:
+            logger.info("client disconnected, generation aborted")
+        finally:
+            writer.close()
+            with suppress(ConnectionError):
+                await writer.wait_closed()
 
 
 def _acquire_single_instance_lock() -> IO[str] | None:
