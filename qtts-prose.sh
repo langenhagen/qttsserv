@@ -234,13 +234,11 @@ if [ "$precision_given" = false ]; then
     # qtts defaults to 4 bits; qtts-prose uses the full-precision model.
     qtts_args+=(--precision bf16)
 fi
-
 if [ "$out_file_given" = false ]; then
     qtts_args+=(--out-file "$audio_file")
 fi
 
 printf 'Prose file: %s\n' "$prose_file"
-if [ "$out_file_given" = false ]; then
-    printf 'Audio file: %s\n' "$audio_file"
-fi
+printf 'Audio file: %s\n' "$audio_file"
+
 exec "$qtts_script" "$prose_file" "${qtts_args[@]}"
