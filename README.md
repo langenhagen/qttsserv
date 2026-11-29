@@ -49,7 +49,7 @@ qtts FILE --voice me.wav --seed 42                  # same delivery on every run
 qtts FILE --voice me.wav --model-size 0.6B --precision bf16  # smaller model, full precision
 qtts FILE --voice me.wav --prebuffer 2.3            # prebuffer to avoid pauses on slow machines
 qtts FILE --voice me.wav --verbose                  # also show model, settings, and chunk numbers
-qtts --stop-playback                                # silence the running qtts call
+qtts --stop-playback                                # stop all qtts calls, including queued ones
 qtts --stop-server                                  # stop the server and free its memory
 ```
 
@@ -113,9 +113,10 @@ writes it. The server speaks each chunk as soon as its boundaries are final,
 so a slow producer does not delay the text already received. Chunk boundaries
 are the same as for a text file: blank lines, sentence ends, and `--max-chars`.
 
-A new `qtts` call cancels the running one. Each client stays connected until
-its playback ends. When a new request comes in, the server tells the running
-client to stop.
+Each `qtts` call waits for its turn. The server replies "queued" at once and
+sends "hello" when generation starts; a client that waits more than five minutes
+for its turn exits. Each client stays connected until its playback ends, so that
+if a `qtts --stop-playback` call reaches the server, it can stop all playback.
 
 ## License
 

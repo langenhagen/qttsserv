@@ -32,6 +32,7 @@ that already has all its text sends "text" once and "finish" right away.
 
 Responses (server -> client) to "speak":
 
+    {"type": "queued"}                  accepted, waiting for its turn
     {"type": "hello", "model": "mlx-community/...", "sample_rate": 24000}
     {"type": "chunk", "index": 0, "text": "..."}     a text chunk starts
     {"type": "audio", "audio_bytes": M} followed by M bytes of mono float32 PCM
@@ -40,11 +41,12 @@ Responses (server -> client) to "speak":
 
 or {"type": "error", "message": "..."} instead, e.g. if the model fails to load.
 
-After "done" the client keeps the connection open until its playback ends, and
-then closes it. A new "speak" request cancels the running one: when it comes
-in, the server sends {"type": "stopped"} to the other open "speak" connection,
-at any point of the sequence above, even after "done", and that client stops
-playing at once.
+After "queued" the client waits a few minutes for "hello", while earlier
+requests generate. After "done" the client keeps the connection open until its
+playback ends, and then closes it. Each "speak" request waits for its turn. A
+"stop_playback" request sends {"type": "stopped"} to every open "speak"
+connection, at any point of the sequence above, even after "done", and those
+clients stop at once.
 
 Responses to "stop_playback": {"type": "done"}, after the server has sent
 {"type": "stopped"} to every open "speak" connection.

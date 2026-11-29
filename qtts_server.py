@@ -9,14 +9,14 @@ random voice. A request with an instruction uses the VoiceDesign model to
 speak in the voice described in words. See qtts_protocol.py for the socket
 location and the message format.
 
-A new "speak" request cancels the running one. When it comes in, the server
-sends {"type": "stopped"} to the running "speak" client, whether that one is
-still generating or already only playing, and that client stops its playback
-at once. A canceled request that is still generating stops at its next audio
-piece, so that the new one gets the model next. Clients keep their connection
-open until their own playback ends, so that a new request can still reach them.
-A "stop_playback" request cancels the running one the same way, without
-starting a new one.
+Each "speak" request waits for its turn, which includes earlier playback. The
+server replies "queued" at once, so the client knows its request was accepted,
+and sends "hello" when generation starts. A "stop_playback" request stops every
+"speak" request by sending {"type": "stopped"} to its client; a request still
+waiting for its turn leaves the queue without generating. A request stopped
+while generating ends at its next audio piece. Clients keep their connection
+open until their own playback ends, so that a stop can still reach them and the
+next request can start.
 
 All MLX work, i.e. loading, generating, and freeing memory, runs on one worker
 thread. So the GPU work never blocks the event loop, and only one request
@@ -155,10 +155,10 @@ async def _read_request(reader: asyncio.StreamReader) -> dict[str, Any] | None:
 
 @dataclass(eq=False)
 class _Session:
-    """One connected "speak" request; canceled once a new one comes in."""
+    """One connected "speak" request; stopped by "stop_playback"."""
 
     writer: asyncio.StreamWriter
-    canceled: bool = False
+    stopped: bool = False
     text_queue: asyncio.Queue[str | None] | None = None
 
 
@@ -228,7 +228,7 @@ class QttsServer:
                 return
             if request["command"] == "stop_playback":
                 logger.info("stop playback requested")
-                self._cancel_all()
+                self._stop_all()
                 writer.write(encode_frame({"type": "done"}))
                 await writer.drain()
                 return
@@ -240,21 +240,20 @@ class QttsServer:
             with suppress(ConnectionError):
                 await writer.wait_closed()
 
-    def _cancel_all(self) -> None:
-        """Cancel the running requests and tell their clients to stop playing.
+    def _stop_all(self) -> None:
+        """Stop every request and tell its client to stop playing.
 
-        Each request cancels its predecessor, so at most one is running; the
-        loop still covers one that is canceled but not yet disconnected.
+        A request still waiting for its turn leaves the queue without generating.
         """
         for session in self.sessions:
-            if session.canceled:
+            if session.stopped:
                 continue
-            session.canceled = True
+            session.stopped = True
             # Unblock a generator still waiting for the next piece of text.
             if session.text_queue is not None:
                 session.text_queue.put_nowait(None)
             if not session.writer.is_closing():
-                logger.info("canceling the running request")
+                logger.info("stopping the running request")
                 session.writer.write(encode_frame({"type": "stopped"}))
 
     async def _collect_text(
@@ -265,8 +264,8 @@ class QttsServer:
         """Queue the request's text frames, then wait for the client to hang up.
 
         A None sentinel ends the text. After that the client keeps the
-        connection open while its audio plays, so a new request can still
-        cancel this one; further frames from this client are ignored.
+        connection open while its audio plays, so that "stop_playback" can
+        still reach it; further frames from this client are ignored.
         """
         text_ended = False
         try:
@@ -293,22 +292,24 @@ class QttsServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
-        """Cancel the running request, generate this one, and wait for its playback."""
+        """Wait for this request's turn, generate it, and wait for its playback."""
         session = _Session(writer)
-        self._cancel_all()
         self.sessions.add(session)
         text_queue: asyncio.Queue[str | None] = asyncio.Queue()
         session.text_queue = text_queue
         collector = asyncio.create_task(self._collect_text(reader, text_queue))
         try:
+            await self._send(session, {"type": "queued"})
+            if session.stopped:
+                return
             async with self.generation_lock:
-                # Another request may have come in while this one waited.
-                if session.canceled:
+                # "stop_playback" may have arrived while this one waited.
+                if session.stopped:
                     return
                 await self._generate(session, request, text_queue)
-            # The client plays on after "done" and hangs up when it is through;
-            # until then, a new request can still cancel it.
-            await collector
+                # The client hangs up when its playback ends. Hold the lock
+                # until then, so spoken requests do not overlap.
+                await collector
         finally:
             collector.cancel()
             with suppress(asyncio.CancelledError):
@@ -333,16 +334,16 @@ class QttsServer:
         index: int,
         chunk: str,
     ) -> bool:
-        """Stream one chunk's audio; return False if the session was canceled."""
-        if session.canceled:
-            logger.info("speak: canceled")
+        """Stream one chunk's audio; return False if the session was stopped."""
+        if session.stopped:
+            logger.info("speak: stopped")
             return False
         await self._send(session, {"type": "chunk", "index": index, "text": chunk})
         results = await self.run_mlx(_start_chunk, model, chunk, request)
         try:
             while (audio := await self.run_mlx(_next_audio, results)) is not None:
-                if session.canceled:
-                    logger.info("speak: canceled")
+                if session.stopped:
+                    logger.info("speak: stopped")
                     return False
                 await self._send(session, {"type": "audio"}, audio)
         finally:
@@ -398,7 +399,7 @@ class QttsServer:
                 if not await self._emit_chunk(session, model, request, index, chunk):
                     return
                 index += 1
-            if session.canceled:
+            if session.stopped:
                 return
             await self._send(session, {"type": "done"})
             logger.info("speak: done (%d chunks)", index)

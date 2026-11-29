@@ -19,10 +19,9 @@ in a random voice. With --voice-design, the VoiceDesign model instead speaks in
 the voice described in words; it has no 0.6B variant and cannot be combined with
 --voice.
 
-A new qtts call cancels the running one: starting qtts while another one still
-speaks stops the other one, and so does --stop-playback. Each client stays
-connected to the server until its playback ends, so that the server can tell it
-to stop.
+Each qtts call waits for its turn. --stop-playback stops every client at once.
+Each client stays connected until its playback ends, so that a stop can still
+reach it.
 
 Usage:
 
@@ -58,7 +57,7 @@ Usage:
         also show the model, the CLI settings, and the chunk numbers; the
         chunk text is shown even without --verbose
     qtts_client.py --stop-playback
-        cancel the running qtts call, so it stops speaking; the server keeps running
+        stop all qtts calls, including queued ones; the server keeps running
     qtts_client.py --stop-server
         stop the running server, freeing its memory
 
@@ -112,6 +111,8 @@ STARTUP_POLL_INTERVAL_S = 0.1
 # download before its hello, so give that read as long as a server start.
 COMMAND_TIMEOUT_S = 10.0
 HELLO_TIMEOUT_S = STARTUP_TIMEOUT_S
+# How long a queued request may wait for its turn before the client gives up.
+QUEUE_TIMEOUT_S = 300.0
 TRAILING_SILENCE_S = 0.3
 FLOAT32_BYTES = 4
 # Seconds of audio to collect before playback starts; see --prebuffer.
@@ -163,7 +164,7 @@ def _stdin_pieces() -> Iterator[str]:
 
 
 def _send_text(sock: socket.socket, pieces: Iterator[str]) -> None:
-    """Send the text pieces and then finish; a canceled call closes the socket."""
+    """Send the text pieces and then finish; a stopped call closes the socket."""
     with suppress(OSError):
         for text in pieces:
             send_frame(sock, {"command": "text", "text": text})
@@ -245,7 +246,7 @@ def stop_server() -> None:
 
 
 def stop_playback() -> None:
-    """Cancel the running qtts call, if any; the server keeps running."""
+    """Stop every running qtts call, if any; the server keeps running."""
     if _send_command("stop_playback"):
         print("qtts: playback stopped", file=sys.stderr)
 
@@ -384,7 +385,7 @@ def _play(events: queue.Queue[_Event], player: _Player, *, verbose: bool) -> Non
             player.finish()
         elif header["type"] == "stopped":
             player.abort()
-            print("qtts: canceled by another qtts call", file=sys.stderr)
+            print("qtts: stopped", file=sys.stderr)
             return
 
 
@@ -413,7 +414,7 @@ def _write(
         elif header["type"] == "done":
             return
         elif header["type"] == "stopped":
-            print("qtts: canceled by another qtts call", file=sys.stderr)
+            print("qtts: stopped", file=sys.stderr)
             return
 
 
@@ -467,8 +468,8 @@ def speak(
     a _Player, or writes them to out_file with soundfile instead of playing
     them. The first prebuffer_s seconds of audio are held back before playback
     starts, to bridge the pauses in which the server generates slower than the
-    speakers play. The connection stays open until playback ends, so that the
-    server can still send "stopped" when a new request cancels this one.
+    speakers play. The connection stays open until playback ends, so that
+    --stop-playback can still send "stopped" to this client.
     """
     with (
         connect_or_start_server(request["model"]) as sock,
@@ -476,9 +477,25 @@ def speak(
     ):
         send_frame(sock, request)
         sock.settimeout(HELLO_TIMEOUT_S)
+        queued = False
         try:
-            hello = _next_frame(rfile)[0]
+            while True:
+                header = _next_frame(rfile)[0]
+                if header["type"] == "queued":
+                    queued = True
+                    sock.settimeout(QUEUE_TIMEOUT_S)
+                    continue
+                if header["type"] == "stopped":
+                    print("qtts: stopped", file=sys.stderr)
+                    return
+                hello = header
+                break
         except TimeoutError:
+            if queued:
+                sys.exit(
+                    f"qtts: no hello from the server in {QUEUE_TIMEOUT_S:g} s "
+                    f"after queuing, see {LOG_PATH}",
+                )
             sys.exit(
                 f"qtts: no reply from the server in {HELLO_TIMEOUT_S:g} s, "
                 f"see {LOG_PATH}",
@@ -486,10 +503,6 @@ def speak(
         finally:
             # The frames that follow can take minutes of generation.
             sock.settimeout(None)
-        # A new request can cancel this one while it still waits for the model.
-        if hello["type"] == "stopped":
-            print("qtts: canceled by another qtts call", file=sys.stderr)
-            return
         if verbose:
             print(f"model: {hello['model']}")
             print("settings:")
@@ -667,7 +680,7 @@ def main() -> None:
     parser.add_argument(
         "--stop-playback",
         action="store_true",
-        help="cancel the running qtts call and exit; the server keeps running",
+        help="stop all qtts calls and exit; the server keeps running",
     )
     parser.add_argument(
         "--stop-server",
