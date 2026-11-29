@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 #
-# QTTS prose: turn text into a faithful, speech-friendly version and speak it
-# with qtts.
+# QTTS prose: turn text into a faithful, speech-friendly version and write it
+# as an MP3.
 #
 # Usage:
 #
-#   qtts-prose FILE --voice me.wav --language german  # speak a text file
+#   qtts-prose FILE --voice me.wav --language german  # write prose and MP3
 #   qtts-prose --clipboard --voice me.wav             # use the clipboard
 #   printf 'One. Two.\n\nThree.' | qtts-prose         # use piped text
 #   qtts-prose --help                                 # show help
 #
 # Claude makes only the changes needed for speech and writes the result to
-# ~/Desktop/<name>-prose.md. The qtts client then speaks that file, streaming
-# its speech while the server generates it.
+# ~/Desktop/<name>-prose.md. The qtts client then writes
+# ~/Desktop/<name>-prose.mp3.
 
 set -euo pipefail
 
@@ -25,8 +25,9 @@ print_help() {
 Usage: qtts-prose [OPTIONS] [FILE] [QTTS OPTIONS]
 
 Convert text into a faithful, speech-friendly version via `claude --print`,
-save it as ~/Desktop/<name>-prose.md, and speak it with qtts. Claude preserves
-the source wording, order, and meaning; it only changes what speech needs.
+save it as ~/Desktop/<name>-prose.md and ~/Desktop/<name>-prose.mp3. Claude
+preserves the source wording, order, and meaning; it only changes what speech
+needs.
 
 Input options:
   FILE             Read the text from FILE
@@ -66,10 +67,10 @@ QTTS speech options (passed to qtts unchanged):
     --prebuffer SECONDS      Audio to buffer before playback (default: 0)
   Model:
     --model-size SIZE        1.7B or 0.6B (default: 1.7B)
-    --precision NAME         4, 5, 6, 8, or bf16 (default: 4)
+    --precision NAME         4, 5, 6, 8, or bf16 (default: bf16)
   Output:
     --out-file FILE, --output FILE, --out FILE, -o FILE
-                             Write a WAV file instead of playing
+                             Write audio to FILE instead of the Desktop MP3
     --verbose, -v            Show the model, settings, and chunk numbers
 
 --voice-design cannot be combined with --voice or --transcript. Use qtts
@@ -89,6 +90,8 @@ thinking_effort=low
 use_clipboard=false
 input_file=''
 extra_prompt=''
+precision_given=false
+out_file_given=false
 qtts_args=()
 
 while [ "$#" -gt 0 ]; do
@@ -115,7 +118,19 @@ while [ "$#" -gt 0 ]; do
         thinking_effort="$2"
         shift
         ;;
-    --voice | --voice-design | --transcript | --language | --temperature | --top-k | --top-p | --repetition-penalty | --max-tokens | --max-chars | --seed | --model-size | --precision | --prebuffer | --out-file | --output | --out | -t | -l | -o)
+    --precision)
+        [ "$#" -ge 2 ] || die "$1 requires an argument"
+        qtts_args+=("$1" "$2")
+        precision_given=true
+        shift
+        ;;
+    --out-file | --output | --out | -o)
+        [ "$#" -ge 2 ] || die "$1 requires an argument"
+        qtts_args+=("$1" "$2")
+        out_file_given=true
+        shift
+        ;;
+    --voice | --voice-design | --transcript | --language | --temperature | --top-k | --top-p | --repetition-penalty | --max-tokens | --max-chars | --seed | --model-size | --prebuffer | -t | -l)
         [ "$#" -ge 2 ] || die "$1 requires an argument"
         qtts_args+=("$1" "$2")
         shift
@@ -171,6 +186,7 @@ fi
 
 desktop="$HOME/Desktop"
 prose_file="$desktop/$name-prose.md"
+audio_file="${prose_file%.md}.mp3"
 
 read -r -d '' prompt <<'PROMPT' || true
 Convert the text given on stdin into a speech-friendly version for Qwen3-TTS.
@@ -209,5 +225,17 @@ printf '%s\n' "$text" | claude --print \
 
 [ -s "$prose_file" ] || die "claude produced no output for $prose_file"
 
+if [ "$precision_given" = false ]; then
+    # qtts defaults to 4 bits; qtts-prose uses the full-precision model.
+    qtts_args+=(--precision bf16)
+fi
+
+if [ "$out_file_given" = false ]; then
+    qtts_args+=(--out-file "$audio_file")
+fi
+
 printf 'Prose file: %s\n' "$prose_file"
+if [ "$out_file_given" = false ]; then
+    printf 'Audio file: %s\n' "$audio_file"
+fi
 exec "$qtts_script" "$prose_file" "${qtts_args[@]}"

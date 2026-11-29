@@ -4,7 +4,8 @@ the model itself.
 
 Reads text from a file, a pipe, or the clipboard, sends it to the server, and
 plays the speech while the server is still generating it. With --out-file, the
-generated speech is written to a WAV file instead of being played. Piped text
+generated speech is written to FILE instead of being played. An .mp3 suffix
+writes high-quality variable-bitrate MP3; other suffixes use WAV. Piped text
 is sent as it arrives, so speaking can start before the producer exits. Starts
 the server in the background if it is not running; the server then keeps
 running after this client exits. The server is never restarted automatically
@@ -33,6 +34,8 @@ Usage:
         speak the text file in the voice of the recording me.wav
     qtts_client.py FILE --voice me.wav -o out.wav
         write the synthesized speech to out.wav instead of playing it
+    qtts_client.py FILE --voice me.wav -o out.mp3
+        write high-quality variable-bitrate MP3 to out.mp3 instead of playing it
     qtts_client.py --clipboard --voice me.wav
         speak the text from the clipboard
     echo "hi" | qtts_client.py --voice me.wav
@@ -109,6 +112,20 @@ TRAILING_SILENCE_S = 0.3
 FLOAT32_BYTES = 4
 # Seconds of audio to collect before playback starts; see --prebuffer.
 DEFAULT_PREBUFFER_S = 0.0
+# libsndfile calls 0.0 the minimum compression level, which gives MP3 its
+# highest quality and bitrate. VARIABLE lets the encoder spend bits as needed.
+MP3_WRITE_OPTIONS: dict[str, Any] = {
+    "subtype": "MPEG_LAYER_III",
+    "bitrate_mode": "VARIABLE",
+    "compression_level": 0.0,
+}
+
+
+def _soundfile_write_options(out_file: Path) -> dict[str, Any]:
+    """Return the encoder options for an output file's format."""
+    if out_file.suffix.lower() == ".mp3":
+        return dict(MP3_WRITE_OPTIONS)
+    return {}
 
 
 def _clipboard_read_command() -> list[str]:
@@ -478,6 +495,7 @@ def speak(
                     "w",
                     channels=1,
                     samplerate=hello["sample_rate"],
+                    **_soundfile_write_options(out_file),
                 ) as outfile:
                     _write(events, outfile, verbose=verbose)
             else:
@@ -520,7 +538,7 @@ def main() -> None:
         dest="out_file",
         type=Path,
         metavar="FILE",
-        help="write the generated audio to FILE as a WAV file instead of playing it",
+        help="write the generated audio to FILE instead of playing it",
     )
     parser.add_argument(
         "--verbose",
