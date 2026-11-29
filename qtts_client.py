@@ -112,7 +112,7 @@ STARTUP_POLL_INTERVAL_S = 0.1
 COMMAND_TIMEOUT_S = 10.0
 HELLO_TIMEOUT_S = STARTUP_TIMEOUT_S
 # How long a queued request may wait for its turn before the client gives up.
-QUEUE_TIMEOUT_S = 300.0
+QUEUE_TIMEOUT_S = 180.0
 TRAILING_SILENCE_S = 0.3
 FLOAT32_BYTES = 4
 # Seconds of audio to collect before playback starts; see --prebuffer.
