@@ -106,16 +106,16 @@ if TYPE_CHECKING:
 type _Event = tuple[dict[str, Any], bytes] | SystemExit | None
 
 SERVER_SCRIPT = Path(__file__).resolve().parent / "qtts_server.py"
-# First start downloads the model if it is not cached yet.
-STARTUP_TIMEOUT_S = 300
+
 STARTUP_POLL_INTERVAL_S = 0.1
-# A speak request may wait for a cold model download before its hello, so give
-# that read as long as a server start.
-HELLO_TIMEOUT_S = STARTUP_TIMEOUT_S
-# How long a queued request may wait for its turn before the client gives up.
-QUEUE_TIMEOUT_S = 180.0
-# How long a status query waits for the server's one reply.
-STATUS_TIMEOUT_S = 2.0
+
+# First start downloads the model if it is not cached yet.
+STATUS_REPLY_TIMEOUT_S = 2  # wait for the status query's reply
+MODEL_LOAD_TIMEOUT_S = 300  # wait for the model swap
+SERVER_START_TIMEOUT_S = MODEL_LOAD_TIMEOUT_S  # startup: wait for the initial model
+ENQUEUE_TIMEOUT_S = 2  # wait for the server to accept ("queued")
+GENERATION_START_TIMEOUT_S = 30  # wait for generation to start
+
 TRAILING_SILENCE_S = 0.3
 FLOAT32_BYTES = 4
 # Seconds of audio to collect before playback starts; see --prebuffer.
@@ -212,7 +212,7 @@ def connect_or_start_server(model: str) -> socket.socket:
         return _connect()
 
     server_process = _start_server(model)
-    deadline = time.monotonic() + STARTUP_TIMEOUT_S
+    deadline = time.monotonic() + SERVER_START_TIMEOUT_S
     while True:
         with suppress(FileNotFoundError, ConnectionRefusedError):
             return _connect()
@@ -221,7 +221,9 @@ def connect_or_start_server(model: str) -> socket.socket:
         if returncode not in {None, 0}:
             sys.exit(f"qtts: server exited with code {returncode}, see {LOG_PATH}")
         if time.monotonic() > deadline:
-            sys.exit(f"qtts: server not ready in {STARTUP_TIMEOUT_S} s, see {LOG_PATH}")
+            sys.exit(
+                f"qtts: server not ready in {SERVER_START_TIMEOUT_S} s, see {LOG_PATH}",
+            )
         time.sleep(STARTUP_POLL_INTERVAL_S)
 
 
@@ -284,14 +286,14 @@ def status() -> None:
         _fail_status("qtts: server is not running")
 
     with sock, sock.makefile("rb") as rfile:
-        sock.settimeout(STATUS_TIMEOUT_S)
+        sock.settimeout(STATUS_REPLY_TIMEOUT_S)
         try:
             send_frame(sock, {"command": "status"})
             frame = read_frame(rfile)
         except TimeoutError:
             _fail_status(
-                f"qtts: no status reply from the server in {STATUS_TIMEOUT_S:g} s, "
-                f"see {LOG_PATH}",
+                f"qtts: no status reply from the server in "
+                f"{STATUS_REPLY_TIMEOUT_S:g} s, see {LOG_PATH}",
             )
         except (OSError, ValueError) as error:
             _fail_status(f"qtts: bad status reply from the server: {error}")
@@ -513,6 +515,53 @@ def _format_settings(args: argparse.Namespace) -> str:
     )
 
 
+def _wait_for_hello(
+    sock: socket.socket,
+    rfile: io.BufferedIOBase,
+) -> dict[str, Any] | None:
+    """Wait for the server's "hello"; return None if it stopped the request."""
+    sock.settimeout(ENQUEUE_TIMEOUT_S)
+    queued = False
+    loading = False
+    try:
+        while True:
+            header = _next_frame(rfile)[0]
+            if header["type"] == "queued":
+                queued = True
+                sock.settimeout(GENERATION_START_TIMEOUT_S)
+                continue
+            if header["type"] == "loading":
+                loading = True
+                print(
+                    f"qtts: loading model {header['model']}",
+                    file=sys.stderr,
+                )
+                sock.settimeout(MODEL_LOAD_TIMEOUT_S)
+                continue
+            if header["type"] == "stopped":
+                print("qtts: stopped", file=sys.stderr)
+                return None
+            return header
+    except TimeoutError:
+        if loading:
+            sys.exit(
+                f"qtts: no hello from the server in {MODEL_LOAD_TIMEOUT_S} s "
+                f"while loading the model, see {LOG_PATH}",
+            )
+        if queued:
+            sys.exit(
+                f"qtts: no hello from the server in {GENERATION_START_TIMEOUT_S:g} s "
+                f"after queuing, see {LOG_PATH}",
+            )
+        sys.exit(
+            f"qtts: no reply from the server in {ENQUEUE_TIMEOUT_S:g} s, "
+            f"see {LOG_PATH}",
+        )
+    finally:
+        # The frames that follow can take minutes of generation.
+        sock.settimeout(None)
+
+
 def speak(
     request: dict[str, Any],
     pieces: Iterator[str],
@@ -542,33 +591,9 @@ def speak(
         sock.makefile("rb") as rfile,
     ):
         send_frame(sock, request)
-        sock.settimeout(HELLO_TIMEOUT_S)
-        queued = False
-        try:
-            while True:
-                header = _next_frame(rfile)[0]
-                if header["type"] == "queued":
-                    queued = True
-                    sock.settimeout(QUEUE_TIMEOUT_S)
-                    continue
-                if header["type"] == "stopped":
-                    print("qtts: stopped", file=sys.stderr)
-                    return
-                hello = header
-                break
-        except TimeoutError:
-            if queued:
-                sys.exit(
-                    f"qtts: no hello from the server in {QUEUE_TIMEOUT_S:g} s "
-                    f"after queuing, see {LOG_PATH}",
-                )
-            sys.exit(
-                f"qtts: no reply from the server in {HELLO_TIMEOUT_S:g} s, "
-                f"see {LOG_PATH}",
-            )
-        finally:
-            # The frames that follow can take minutes of generation.
-            sock.settimeout(None)
+        hello = _wait_for_hello(sock, rfile)
+        if hello is None:
+            return
         if verbose:
             print(f"model: {hello['model']}")
             print("settings:")

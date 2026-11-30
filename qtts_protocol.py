@@ -38,6 +38,7 @@ that already has all its text sends "text" once and "finish" right away.
 Responses (server -> client) to "speak":
 
     {"type": "queued"}                  accepted, waiting for its turn
+    {"type": "loading", "model": "..."} a different model is loaded first
     {"type": "hello", "model": "mlx-community/...", "sample_rate": 24000}
     {"type": "chunk", "index": 0, "text": "..."}     a text chunk starts
     {"type": "audio", "audio_bytes": M} followed by M bytes of mono float32 PCM
@@ -56,9 +57,11 @@ The model is "none" while the server swaps models. Counts cover only requests
 that have not been stopped: queued before "hello", generating before "done",
 and playing after "done" while the client is still connected.
 
-After "queued" the client waits a few minutes for "hello", while earlier
-requests generate. After "done" the client keeps the connection open until its
-playback ends, and then closes it. Each "speak" request waits for its turn. A
+The client waits up to 2 seconds for "queued". After "queued" it waits up to
+30 seconds for "hello" while earlier requests generate. A "loading" frame means
+the server is loading a different model; the client then waits up to 300
+seconds. After "done" the client keeps the connection open until its playback
+ends, and then closes it. Each "speak" request waits for its turn. A
 "stop_playback" request sends {"type": "stopped"} to every open "speak"
 connection, at any point of the sequence above, even after "done", and those
 clients stop at once.

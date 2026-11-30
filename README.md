@@ -115,9 +115,8 @@ so a slow producer does not delay the text already received. Chunk boundaries
 are the same as for a text file: blank lines, sentence ends, and `--max-chars`.
 
 Each `qtts` call waits for its turn. The server replies "queued" at once and
-sends "hello" when generation starts; a client that waits more than three minutes
-for its turn exits. Each client stays connected until its playback ends, so that
-if a `qtts --stop-playback` call reaches the server, it can stop all playback.
+sends "hello" when generation starts; a client that waits too long for its turn
+times out.
 
 ## License
 
