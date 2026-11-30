@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run the Qwen3-TTS client qtts_client.py with the project venv.
 #
-# Resolves symlinks, so it can be linked anywhere (e.g. into /usr/local/bin
-# as `qtts`).
+# Resolves symlinks, so it can be linked anywhere (e.g. into /usr/local/bin as `qtts`).
+#
+# author: andreasl
 set -euo pipefail
 
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"

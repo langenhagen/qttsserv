@@ -2,18 +2,7 @@
 #
 # QTTS prose: turn text into a faithful, speech-friendly version and write it
 # as an MP3.
-#
-# Usage:
-#
-#   qtts-prose FILE --voice me.wav --language german  # write prose and MP3
-#   qtts-prose --clipboard --voice me.wav             # use the clipboard
-#   printf 'One. Two.\n\nThree.' | qtts-prose         # use piped text
-#   qtts-prose --help                                 # show help
-#
-# Claude makes only the changes needed for speech and writes the result to
-# ~/Desktop/<name>-prose.md. The qtts client then writes
-# ~/Desktop/<name>-prose.mp3.
-
+# author: andreasl
 set -euo pipefail
 
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
