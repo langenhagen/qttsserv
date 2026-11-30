@@ -16,7 +16,8 @@ and sends "hello" when generation starts. A "stop_playback" request stops every
 waiting for its turn leaves the queue without generating. A request stopped
 while generating ends at its next audio piece. Clients keep their connection
 open until their own playback ends, so that a stop can still reach them and the
-next request can start.
+next request can start. A "status" query reports server info without starting a
+request or loading a model.
 
 All MLX work, i.e. loading, generating, and freeing memory, runs on one worker
 thread. So the GPU work never blocks the event loop, and only one request
@@ -49,7 +50,9 @@ import fcntl
 import gc
 import json
 import logging
+import os
 import signal
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
@@ -160,11 +163,16 @@ async def _read_request(reader: asyncio.StreamReader) -> dict[str, Any] | None:
 
 @dataclass(eq=False)
 class _Session:
-    """One connected "speak" request; stopped by "stop_playback"."""
+    """One connected "speak" request; stopped by "stop_playback".
+
+    started and done describe its progress for status queries.
+    """
 
     writer: asyncio.StreamWriter
     stopped: bool = False
     text_queue: asyncio.Queue[str | None] | None = None
+    started: bool = False
+    done: bool = False
 
 
 class QttsServer:
@@ -178,12 +186,14 @@ class QttsServer:
         model: Any,  # noqa: ANN401
         executor: ThreadPoolExecutor,
         stop_requested: asyncio.Event,
+        started_at: float,
     ) -> None:
-        """Keep the model, the MLX worker thread, and the stop signal."""
+        """Keep the model, the MLX worker thread, the stop signal, and start time."""
         self.model_id: str | None = model_id
         self.model = model
         self.executor = executor
         self.stop_requested = stop_requested
+        self.started_at = started_at
         # One model on one GPU: one request generates at a time.
         self.generation_lock = asyncio.Lock()
         self.sessions: set[_Session] = set()
@@ -217,6 +227,22 @@ class QttsServer:
             self.model = _load_model(model_id)
             self.model_id = model_id
         return self.model
+
+    def _status_reply(self) -> dict[str, Any]:
+        """Return a status snapshot for one status query."""
+        sessions = [session for session in self.sessions if not session.stopped]
+        return {
+            "type": "status",
+            "pid": os.getpid(),
+            "model": self.model_id or "none",
+            "queued": sum(not session.started for session in sessions),
+            "generating": sum(
+                session.started and not session.done for session in sessions
+            ),
+            "playing": sum(session.done for session in sessions),
+            "uptime_s": int(time.monotonic() - self.started_at),
+            "log": str(LOG_PATH),
+        }
 
     def _stop_all(self) -> None:
         """Stop every request and tell its client to stop playing.
@@ -329,6 +355,7 @@ class QttsServer:
                 await self.run_mlx(_seed, request["seed"])
             hello = {"type": "hello", "model": self.model_id}
             await self._send(session, hello | {"sample_rate": model.sample_rate})
+            session.started = True
             chunker = chunking.IncrementalChunks(request["max_chars"])
             index = 0
             while True:
@@ -352,6 +379,7 @@ class QttsServer:
             if session.stopped:
                 return
             await self._send(session, {"type": "done"})
+            session.done = True
             logger.info("speak: done (%d chunks)", index)
         finally:
             await self.run_mlx(_release_cached_memory)
@@ -396,6 +424,11 @@ class QttsServer:
             request = await _read_request(reader)
             if request is None:
                 return
+            if request["command"] == "status":
+                logger.info("status requested")
+                writer.write(encode_frame(self._status_reply()))
+                await writer.drain()
+                return
             if request["command"] == "stop_server":
                 logger.info("stop requested")
                 self.stop_requested.set()
@@ -432,6 +465,8 @@ async def _serve(model_id: str) -> None:
     or Ctrl-C.
     """
     loop = asyncio.get_running_loop()
+    # Uptime includes the model load.
+    started_at = time.monotonic()
     stop_requested = asyncio.Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(signum, stop_requested.set)
@@ -443,6 +478,7 @@ async def _serve(model_id: str) -> None:
             await loop.run_in_executor(executor, _load_model, model_id),
             executor,
             stop_requested,
+            started_at,
         )
         unix_server = await asyncio.start_unix_server(
             server.handle_client,

@@ -56,6 +56,8 @@ Usage:
     qtts_client.py FILE --voice me.wav --verbose
         also show the model, the CLI settings, and the chunk numbers; the
         chunk text is shown even without --verbose
+    qtts_client.py --status
+        show details about the running server
     qtts_client.py --stop-playback
         stop all qtts calls, including queued ones; the server keeps running
     qtts_client.py --stop-server
@@ -77,7 +79,7 @@ import threading
 import time
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from qtts_protocol import (
     DEFAULT_MODEL_SIZE,
@@ -112,6 +114,8 @@ STARTUP_POLL_INTERVAL_S = 0.1
 HELLO_TIMEOUT_S = STARTUP_TIMEOUT_S
 # How long a queued request may wait for its turn before the client gives up.
 QUEUE_TIMEOUT_S = 180.0
+# How long a status query waits for the server's one reply.
+STATUS_TIMEOUT_S = 2.0
 TRAILING_SILENCE_S = 0.3
 FLOAT32_BYTES = 4
 # Seconds of audio to collect before playback starts; see --prebuffer.
@@ -247,6 +251,66 @@ def stop_playback() -> None:
     """Stop every running qtts call, if any; the server keeps running."""
     if _send_command("stop_playback"):
         print("qtts: playback stop request sent", file=sys.stderr)
+
+
+def _format_uptime(seconds: int) -> str:
+    """Return an uptime in seconds as days, hours, minutes, and seconds."""
+    minutes, sec = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    days, hours = divmod(hours, 24)
+    parts = []
+    if days:
+        parts.append(f"{days}d")
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}m")
+    if sec or not parts:
+        parts.append(f"{sec}s")
+    return " ".join(parts)
+
+
+def _fail_status(message: str) -> NoReturn:
+    """Print a status error and exit with code 1."""
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def status() -> None:
+    """Print the running server's state; exit 1 if it cannot be queried."""
+    try:
+        sock = _connect()
+    except FileNotFoundError, ConnectionRefusedError:
+        _fail_status("qtts: server is not running")
+
+    with sock, sock.makefile("rb") as rfile:
+        sock.settimeout(STATUS_TIMEOUT_S)
+        try:
+            send_frame(sock, {"command": "status"})
+            frame = read_frame(rfile)
+        except TimeoutError:
+            _fail_status(
+                f"qtts: no status reply from the server in {STATUS_TIMEOUT_S:g} s, "
+                f"see {LOG_PATH}",
+            )
+        except (OSError, ValueError) as error:
+            _fail_status(f"qtts: bad status reply from the server: {error}")
+        if frame is None:
+            _fail_status(
+                f"qtts: server hung up before its status reply, see {LOG_PATH}",
+            )
+        header = frame[0]
+        if header["type"] == "error":
+            _fail_status(f"qtts: server error: {header['message']}")
+        if header["type"] != "status":
+            _fail_status(f"qtts: unexpected status reply: {header['type']}")
+        print(f"server: running (pid {header['pid']})")
+        print(f"model: {header['model']}")
+        print(f"queued: {header['queued']}")
+        print(f"generating: {header['generating']}")
+        print(f"playing: {header['playing']}")
+        print(f"uptime: {_format_uptime(header['uptime_s'])}")
+        print(f"log: {header['log']}")
 
 
 def _next_frame(rfile: io.BufferedIOBase) -> tuple[dict[str, Any], bytes]:
@@ -437,6 +501,7 @@ def _format_settings(args: argparse.Namespace) -> str:
         "file",
         "clipboard",
         "verbose",
+        "status",
         "stop_playback",
         "stop_server",
         "out_file",
@@ -550,6 +615,20 @@ def speak(
             with suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
             reader.join()
+
+
+def _run_action(args: argparse.Namespace) -> bool:
+    """Handle status and stop flags; return True if an action ran."""
+    if args.status:
+        status()
+        return True
+    if args.stop_server:
+        stop_server()
+        return True
+    if args.stop_playback:
+        stop_playback()
+        return True
+    return False
 
 
 def main() -> None:
@@ -680,6 +759,11 @@ def main() -> None:
         "(default: %(default)s)",
     )
     parser.add_argument(
+        "--status",
+        action="store_true",
+        help="show server info, then exit",
+    )
+    parser.add_argument(
         "--stop-playback",
         action="store_true",
         help="stop all qtts calls and exit; the server keeps running",
@@ -691,11 +775,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.stop_server:
-        stop_server()
-        return
-    if args.stop_playback:
-        stop_playback()
+    if _run_action(args):
         return
 
     voice_design = args.voice_design.strip() if args.voice_design else None

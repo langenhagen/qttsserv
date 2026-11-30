@@ -49,6 +49,7 @@ qtts FILE --voice me.wav --seed 42                  # same delivery on every run
 qtts FILE --voice me.wav --model-size 0.6B --precision bf16  # smaller model, full precision
 qtts FILE --voice me.wav --prebuffer 2.3            # prebuffer to avoid pauses on slow machines
 qtts FILE --voice me.wav --verbose                  # also show model, settings, and chunk numbers
+qtts --status                                       # show details about the running server
 qtts --stop-playback                                # stop all qtts calls, including queued ones
 qtts --stop-server                                  # stop the server and free its memory
 ```

@@ -20,8 +20,11 @@ Any number of clients can be connected at once. Requests (client -> server):
     {"command": "finish"}              once, after the last "text"
     {"command": "stop_playback"}
     {"command": "stop_server"}
+    {"command": "status"}
 
-Control commands send no reply; the client closes after sending one.
+Control commands send no reply; the client closes after sending one. A status
+query is not a control command: it gets exactly one reply and starts no
+generation.
 
 A null ref_audio speaks in a random voice; no voice is cloned. A non-null
 instruct instead describes a new voice for the VoiceDesign model to speak in;
@@ -42,6 +45,16 @@ Responses (server -> client) to "speak":
     {"type": "done"}
 
 or {"type": "error", "message": "..."} instead, e.g. if the model fails to load.
+
+A "status" query gets one reply without starting a request:
+
+    {"type": "status", "pid": 84213, "model": "mlx-community/...",
+     "queued": 0, "generating": 1, "playing": 0, "uptime_s": 11520,
+     "log": "/Users/.../.cache/qttsserv/qttsserv.log"}
+
+The model is "none" while the server swaps models. Counts cover only requests
+that have not been stopped: queued before "hello", generating before "done",
+and playing after "done" while the client is still connected.
 
 After "queued" the client waits a few minutes for "hello", while earlier
 requests generate. After "done" the client keeps the connection open until its
