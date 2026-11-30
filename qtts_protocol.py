@@ -32,18 +32,20 @@ that model has no 0.6B variant and ignores ref_audio.
 
 A "speak" request may stream its text: the client sends "text" frames as text
 arrives, then "finish" at the end. The server speaks every chunk as soon as the
-text received so far determines it, and sends "done" after "finish". A client
-that already has all its text sends "text" once and "finish" right away.
+text received so far determines it, and sends "finished_generating" after
+"finish". A client that already has all its text sends "text" once and
+"finish" right away.
 
 Responses (server -> client) to "speak":
 
     {"type": "queued"}                  accepted, waiting for its turn
-    {"type": "loading", "model": "..."} a different model is loaded first
-    {"type": "hello", "model": "mlx-community/...", "sample_rate": 24000}
+    {"type": "loading_model", "model": "..."}  a different model is loaded first
+    {"type": "started_generating", "model": "mlx-community/...",
+     "sample_rate": 24000}
     {"type": "chunk", "index": 0, "text": "..."}     a text chunk starts
     {"type": "audio", "audio_bytes": M} followed by M bytes of mono float32 PCM
     ... more audio frames, then more chunks ...
-    {"type": "done"}
+    {"type": "finished_generating"}
 
 or {"type": "error", "message": "..."} instead, e.g. if the model fails to load.
 
@@ -54,17 +56,19 @@ A "status" query gets one reply without starting a request:
      "log": "/Users/.../.cache/qttsserv/qttsserv.log"}
 
 The model is "none" while the server swaps models. Counts cover only requests
-that have not been stopped: queued before "hello", generating before "done",
-and playing after "done" while the client is still connected.
+that have not been stopped: queued before "started_generating", generating
+before "finished_generating", and playing after "finished_generating" while the
+client is still connected.
 
-The client waits up to 2 seconds for "queued". After "queued" it waits up to
-30 seconds for "hello" while earlier requests generate. A "loading" frame means
-the server is loading a different model; the client then waits up to 300
-seconds. After "done" the client keeps the connection open until its playback
-ends, and then closes it. Each "speak" request waits for its turn. A
-"stop_playback" request sends {"type": "stopped"} to every open "speak"
-connection, at any point of the sequence above, even after "done", and those
-clients stop at once.
+The client gives up if "queued" does not arrive promptly. After "queued" it
+waits a limited time for "started_generating" while earlier requests generate.
+A "loading_model" frame means the server is loading a different model; the
+client then waits longer. The limits are the *_TIMEOUT_S constants in
+qtts_client.py. After "finished_generating" the client keeps the connection open
+until its playback ends. Each "speak" request waits for its turn. A
+"stop_playback" request sends {"type": "stopped_request"} to every open "speak"
+connection, at any point of the sequence above, even after
+"finished_generating", and those clients stop at once.
 """
 
 import json

@@ -326,11 +326,11 @@ def _next_frame(rfile: io.BufferedIOBase) -> tuple[dict[str, Any], bytes]:
 
 
 def _read_frames(rfile: io.BufferedReader, events: queue.Queue[_Event]) -> None:
-    """Move the server's frames into the queue until "stopped" or the end.
+    """Move the server's frames into the queue until "stopped_request" or the end.
 
-    After "done" the connection stays open while the audio still plays, so that
-    the server can still send "stopped"; the connection ending after "done" is
-    the normal end, not an error.
+    After "finished_generating" the connection stays open while the audio still
+    plays, so that the server can still send "stopped_request"; the connection
+    ending after "finished_generating" is the normal end, not an error.
     """
     done = False
     try:
@@ -339,9 +339,9 @@ def _read_frames(rfile: io.BufferedReader, events: queue.Queue[_Event]) -> None:
                 return
             frame = _next_frame(rfile)
             events.put(frame)
-            if frame[0]["type"] == "done":
+            if frame[0]["type"] == "finished_generating":
                 done = True
-            elif frame[0]["type"] == "stopped":
+            elif frame[0]["type"] == "stopped_request":
                 return
     except SystemExit as exit_request:  # _next_frame exits on an error or a hang-up
         events.put(exit_request)
@@ -447,9 +447,9 @@ def _play(events: queue.Queue[_Event], player: _Player, *, verbose: bool) -> Non
             print(header["text"])
         elif header["type"] == "audio":
             player.add(audio)
-        elif header["type"] == "done":
+        elif header["type"] == "finished_generating":
             player.finish()
-        elif header["type"] == "stopped":
+        elif header["type"] == "stopped_request":
             player.abort()
             print("qtts: stopped", file=sys.stderr)
             return
@@ -478,9 +478,9 @@ def _write(
             print(header["text"])
         elif header["type"] == "audio":
             outfile.write(np.frombuffer(audio, dtype=np.float32))
-        elif header["type"] == "done":
+        elif header["type"] == "finished_generating":
             return
-        elif header["type"] == "stopped":
+        elif header["type"] == "stopped_request":
             print("qtts: stopped", file=sys.stderr)
             return
 
@@ -515,11 +515,11 @@ def _format_settings(args: argparse.Namespace) -> str:
     )
 
 
-def _wait_for_hello(
+def _wait_for_started_generating(
     sock: socket.socket,
     rfile: io.BufferedIOBase,
 ) -> dict[str, Any] | None:
-    """Wait for the server's "hello"; return None if it stopped the request."""
+    """Wait for "started_generating"; return None if the request was stopped."""
     sock.settimeout(ENQUEUE_TIMEOUT_S)
     queued = False
     loading = False
@@ -530,7 +530,7 @@ def _wait_for_hello(
                 queued = True
                 sock.settimeout(GENERATION_START_TIMEOUT_S)
                 continue
-            if header["type"] == "loading":
+            if header["type"] == "loading_model":
                 loading = True
                 print(
                     f"qtts: loading model {header['model']}",
@@ -538,20 +538,20 @@ def _wait_for_hello(
                 )
                 sock.settimeout(MODEL_LOAD_TIMEOUT_S)
                 continue
-            if header["type"] == "stopped":
+            if header["type"] == "stopped_request":
                 print("qtts: stopped", file=sys.stderr)
                 return None
             return header
     except TimeoutError:
         if loading:
             sys.exit(
-                f"qtts: no hello from the server in {MODEL_LOAD_TIMEOUT_S} s "
-                f"while loading the model, see {LOG_PATH}",
+                "qtts: no started_generating from the server in "
+                f"{MODEL_LOAD_TIMEOUT_S} s while loading the model, see {LOG_PATH}",
             )
         if queued:
             sys.exit(
-                f"qtts: no hello from the server in {GENERATION_START_TIMEOUT_S:g} s "
-                f"after queuing, see {LOG_PATH}",
+                "qtts: no started_generating from the server in "
+                f"{GENERATION_START_TIMEOUT_S:g} s after queuing, see {LOG_PATH}",
             )
         sys.exit(
             f"qtts: no reply from the server in {ENQUEUE_TIMEOUT_S:g} s, "
@@ -584,18 +584,18 @@ def speak(
     them. The first prebuffer_s seconds of audio are held back before playback
     starts, to bridge the pauses in which the server generates slower than the
     speakers play. The connection stays open until playback ends, so that
-    --stop-playback can still send "stopped" to this client.
+    --stop-playback can still send "stopped_request" to this client.
     """
     with (
         connect_or_start_server(request["model"]) as sock,
         sock.makefile("rb") as rfile,
     ):
         send_frame(sock, request)
-        hello = _wait_for_hello(sock, rfile)
-        if hello is None:
+        started_generating = _wait_for_started_generating(sock, rfile)
+        if started_generating is None:
             return
         if verbose:
-            print(f"model: {hello['model']}")
+            print(f"model: {started_generating['model']}")
             print("settings:")
             print(settings)
         events: queue.Queue[_Event] = queue.Queue()
@@ -621,13 +621,13 @@ def speak(
                     out_file,
                     "w",
                     channels=1,
-                    samplerate=hello["sample_rate"],
+                    samplerate=started_generating["sample_rate"],
                     **_soundfile_write_options(out_file),
                 ) as outfile:
                     _write(events, outfile, verbose=verbose)
             else:
                 player = _Player(
-                    hello["sample_rate"],
+                    started_generating["sample_rate"],
                     prebuffer_s,
                     lambda: events.put(None),
                 )

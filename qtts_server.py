@@ -11,13 +11,13 @@ location and the message format.
 
 Each "speak" request waits for its turn, which includes earlier playback. The
 server replies "queued" at once, so the client knows its request was accepted,
-and sends "hello" when generation starts. A "stop_playback" request stops every
-"speak" request by sending {"type": "stopped"} to its client; a request still
-waiting for its turn leaves the queue without generating. A request stopped
-while generating ends at its next audio piece. Clients keep their connection
-open until their own playback ends, so that a stop can still reach them and the
-next request can start. A "status" query reports server info without starting a
-request or loading a model.
+and sends "started_generating" when generation starts. A "stop_playback"
+request stops every "speak" request by sending {"type": "stopped_request"} to
+its client; a request still waiting for its turn leaves the queue without
+generating. A request stopped while generating ends at its next audio piece.
+Clients keep their connection open until their own playback ends, so that a
+stop can still reach them and the next request can start. A "status" query
+reports server info without starting a request or loading a model.
 
 All MLX work, i.e. loading, generating, and freeing memory, runs on one worker
 thread. So the GPU work never blocks the event loop, and only one request
@@ -282,7 +282,7 @@ class QttsServer:
                 session.text_queue.put_nowait(None)
             if not session.writer.is_closing():
                 logger.info("stopping the running request")
-                session.writer.write(encode_frame({"type": "stopped"}))
+                session.writer.write(encode_frame({"type": "stopped_request"}))
 
     async def _collect_text(
         self,
@@ -358,7 +358,7 @@ class QttsServer:
         if model_id != self.model_id:
             await self._send(
                 session,
-                {"type": "loading", "model": model_id},
+                {"type": "loading_model", "model": model_id},
             )
 
     async def _generate(
@@ -390,8 +390,11 @@ class QttsServer:
                 return
             if request["seed"] != 0:
                 await self.run_mlx(_seed, request["seed"])
-            hello = {"type": "hello", "model": self.model_id}
-            await self._send(session, hello | {"sample_rate": model.sample_rate})
+            started_generating = {"type": "started_generating", "model": self.model_id}
+            await self._send(
+                session,
+                started_generating | {"sample_rate": model.sample_rate},
+            )
             session.started = True
             chunker = chunking.IncrementalChunks(request["max_chars"])
             index = 0
@@ -415,7 +418,7 @@ class QttsServer:
                 index += 1
             if session.stopped:
                 return
-            await self._send(session, {"type": "done"})
+            await self._send(session, {"type": "finished_generating"})
             session.done = True
             logger.info("speak: done (%d chunks)", index)
         finally:
