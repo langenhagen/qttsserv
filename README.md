@@ -36,22 +36,23 @@ sudo ln -sf "$PWD/qtts-prose.sh" /usr/local/bin/qtts-prose  # link the prose CLI
 
 ```bash
 qtts --help
-qtts FILE                                           # speak a text file in random voice
-qtts FILE --voice me.wav --transcript me.txt        # speak a text file in a more accurately cloned voice
-qtts FILE --voice me.wav                            # voice-clone the voice from me.wav; use transcript.txt beside it if present
-qtts FILE --voice-design "A deep, calm male voice"  # describe a new voice (1.7B only)
-qtts FILE --voice me.wav --out-file out.wav         # write audio to a file instead of playing
-qtts --clipboard --voice me.wav                     # use the contents of the clipboard as input
-printf 'One. Two.\n\nThree.' | qtts                 # stream piped text as it arrives
-qtts FILE --voice me.wav --language german          # set the language instead of auto-detecting it
-qtts FILE --voice me.wav --temperature 0.7          # steadier delivery; default 1.3, higher is livelier
-qtts FILE --voice me.wav --seed 42                  # same delivery on every run; default 0 is random
+qtts FILE                                                    # speak a text file in random voice
+qtts FILE --voice me.wav --transcript me.txt                 # speak a text file in a more accurately cloned voice
+qtts FILE --voice me.wav                                     # voice-clone the voice from me.wav; use transcript.txt beside it if present
+qtts FILE --voice-design "A deep, calm male voice"           # describe a new voice (1.7B only)
+qtts FILE --voice me.wav --out-file out.wav                  # write audio to a file instead of playing
+qtts FILE --voice me.wav --out-file out.mp3 --read-aloud     # write the file and play it as well
+qtts --clipboard --voice me.wav                              # use the contents of the clipboard as input
+printf 'One. Two.\n\nThree.' | qtts                          # stream piped text as it arrives
+qtts FILE --voice me.wav --language german                   # set the language instead of auto-detecting it
+qtts FILE --voice me.wav --temperature 0.7                   # steadier delivery; default 1.3, higher is livelier
+qtts FILE --voice me.wav --seed 42                           # same delivery on every run; default 0 is random
 qtts FILE --voice me.wav --model-size 0.6B --precision bf16  # smaller model, full precision
-qtts FILE --voice me.wav --prebuffer 2.3            # prebuffer to avoid pauses on slow machines
-qtts FILE --voice me.wav --verbose                  # also show model, settings, and chunk numbers
-qtts --status                                       # show details about the running server
-qtts --stop-playback                                # stop all qtts calls, including queued ones
-qtts --stop-server                                  # stop the server and free its memory
+qtts FILE --voice me.wav --prebuffer 2.3                     # prebuffer to avoid pauses on slow machines
+qtts FILE --voice me.wav --verbose                           # also show model, settings, and chunk numbers
+qtts --status                                                # show details about the running server
+qtts --stop-playback                                         # stop all qtts calls, including queued ones
+qtts --stop-server                                           # stop the server and free its memory
 ```
 
 `--model-size` is `1.7B` (default) or `0.6B`, and `--precision` is `4` (default), `5`,
@@ -80,6 +81,7 @@ qtts-prose --help
 qtts-prose FILE --voice me.wav --language german    # write prose and audio to Desktop
 qtts-prose --clipboard --voice me.wav               # rewrite the clipboard
 qtts-prose --out-file out.wav FILE                  # choose a different output path and filetype
+qtts-prose --read-aloud FILE                        # also play the audio while writing the MP3
 qtts-prose --model haiku --thinking-effort medium --extra-prompt 'Read dates in full.' FILE
 printf 'One. Two.\n\nThree.' | qtts-prose           # rewrite piped text
 ```

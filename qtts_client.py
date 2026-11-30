@@ -35,6 +35,8 @@ Usage:
         write the synthesized speech to out.wav instead of playing it
     qtts_client.py FILE --voice me.wav -o out.mp3
         write high-quality variable-bitrate MP3 to out.mp3 instead of playing it
+    qtts_client.py FILE --voice me.wav -o out.mp3 --read-aloud
+        write the speech to out.mp3 and play it as well
     qtts_client.py --clipboard --voice me.wav
         speak the text from the clipboard
     echo "hi" | qtts_client.py --voice me.wav
@@ -458,10 +460,15 @@ def _play(events: queue.Queue[_Event], player: _Player, *, verbose: bool) -> Non
 def _write(
     events: queue.Queue[_Event],
     outfile: sf.SoundFile,
+    player: _Player | None,
     *,
     verbose: bool,
 ) -> None:
-    """Write the frames to outfile instead of playing them."""
+    """Write the frames to outfile; with a player, also play them.
+
+    With a player, the loop runs until playback has ended or the server stops
+    it. Without one, it ends once the server has finished generating.
+    """
     # PLC0415 import should be at the top-level of a file.
     import numpy as np  # noqa: PLC0415 - lazy: only --out-file needs it
 
@@ -478,9 +485,15 @@ def _write(
             print(header["text"])
         elif header["type"] == "audio":
             outfile.write(np.frombuffer(audio, dtype=np.float32))
+            if player is not None:
+                player.add(audio)
         elif header["type"] == "finished_generating":
-            return
+            if player is None:
+                return
+            player.finish()
         elif header["type"] == "stopped_request":
+            if player is not None:
+                player.abort()
             print("qtts: stopped", file=sys.stderr)
             return
 
@@ -507,6 +520,7 @@ def _format_settings(args: argparse.Namespace) -> str:
         "stop_playback",
         "stop_server",
         "out_file",
+        "read_aloud",
     }
     return "\n".join(
         f"{name.replace('_', '-')}={value}"
@@ -570,8 +584,12 @@ def speak(
     *,
     verbose: bool,
     out_file: Path | None = None,
+    read_aloud: bool = False,
 ) -> None:
     """Send the request and its text, then play it or write it to a file.
+
+    Playing is the default. With out_file, the speech is written to the file
+    instead; read_aloud, which only matters with out_file, plays it as well.
 
     With verbose, the model and the settings are printed before the chunks;
     settings start on the line after "settings:", and each chunk's index is
@@ -579,12 +597,13 @@ def speak(
 
     A reader thread takes the frames off the socket into a queue, and a sender
     thread sends the text as the input produces it, so the server can start a
-    chunk before all the text has arrived. The main thread hands the frames to
-    a _Player, or writes them to out_file with soundfile instead of playing
-    them. The first prebuffer_s seconds of audio are held back before playback
-    starts, to bridge the pauses in which the server generates slower than the
-    speakers play. The connection stays open until playback ends, so that
-    --stop-playback can still send "stopped_request" to this client.
+    chunk before all the text has arrived. The main thread hands the frames to a
+    _Player, or writes them to out_file with soundfile instead of playing them
+    (unless read_aloud is set). The first prebuffer_s seconds of audio are held
+    back before playback starts, to bridge the pauses in which the server
+    generates slower than the speakers play. The connection stays open until
+    playback ends, so that --stop-playback can still send "stopped_request" to
+    this client.
     """
     with (
         connect_or_start_server(request["model"]) as sock,
@@ -624,7 +643,13 @@ def speak(
                     samplerate=started_generating["sample_rate"],
                     **_soundfile_write_options(out_file),
                 ) as outfile:
-                    _write(events, outfile, verbose=verbose)
+                    if read_aloud:
+                        player = _Player(
+                            started_generating["sample_rate"],
+                            prebuffer_s,
+                            lambda: events.put(None),
+                        )
+                    _write(events, outfile, player, verbose=verbose)
             else:
                 player = _Player(
                     started_generating["sample_rate"],
@@ -680,6 +705,12 @@ def main() -> None:
         type=Path,
         metavar="FILE",
         help="write the generated audio to FILE instead of playing it",
+    )
+    parser.add_argument(
+        "--read-aloud",
+        action="store_true",
+        help="with --out-file, also play the audio while writing it; "
+        "ignored without --out-file",
     )
     parser.add_argument(
         "--verbose",
@@ -858,6 +889,7 @@ def main() -> None:
         _format_settings(args),
         verbose=args.verbose,
         out_file=args.out_file,
+        read_aloud=args.read_aloud,
     )
 
 

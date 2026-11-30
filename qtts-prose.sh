@@ -60,6 +60,7 @@ QTTS speech options (passed to qtts unchanged):
   Output:
     --out-file FILE, --output FILE, --out FILE, -o FILE
                              Write audio to FILE instead of the Desktop MP3
+    --read-aloud             Also play the audio while writing a file
     --verbose, -v            Show the model, settings, and chunk numbers
 
 --voice-design cannot be combined with --voice or --transcript. Use qtts
@@ -126,7 +127,7 @@ while [ "$#" -gt 0 ]; do
         qtts_args+=("$1" "$2")
         shift
         ;;
-    --verbose | -v)
+    --verbose | -v | --read-aloud)
         qtts_args+=("$1")
         ;;
     -*)
