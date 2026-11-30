@@ -52,10 +52,12 @@ import json
 import logging
 import os
 import signal
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
+from logging.handlers import RotatingFileHandler
 from typing import IO, TYPE_CHECKING, Any
 
 import chunking
@@ -73,6 +75,28 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 logger = logging.getLogger("qttsserv")
+LOG_MAX_BYTES = 1_000_000
+LOG_BACKUPS = 2
+
+
+def _configure_logging() -> None:
+    """Log to a rotating file, plus the console when one is attached."""
+    ensure_state_dir()
+    handlers: list[logging.Handler] = [
+        RotatingFileHandler(
+            LOG_PATH,
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUPS,
+            encoding="utf-8",
+        ),
+    ]
+    if sys.stderr.isatty():
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=handlers,
+    )
 
 
 def _release_cached_memory() -> None:
@@ -503,11 +527,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    ensure_state_dir()
+    _configure_logging()
     lock_file = _acquire_single_instance_lock()
     if lock_file is None:
         logger.info("another qttsserv server is already running; exiting")
