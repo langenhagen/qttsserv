@@ -201,7 +201,7 @@ class _Session:
 
     writer: asyncio.StreamWriter
     stopped: bool = False
-    text_queue: asyncio.Queue[str | None] | None = None
+    text_queue: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
     started: bool = False
     done: bool = False
     played: asyncio.Event = field(default_factory=asyncio.Event)
@@ -295,8 +295,7 @@ class QttsServer:
             return
         session.stopped = True
         # Unblock a generator still waiting for the next piece of text.
-        if session.text_queue is not None:
-            session.text_queue.put_nowait(None)
+        session.text_queue.put_nowait(None)
         if not session.writer.is_closing():
             logger.info("stopping the running request")
             session.writer.write(encode_frame({"type": "stopped_request"}))
@@ -407,7 +406,6 @@ class QttsServer:
         self,
         session: _Session,
         request: dict[str, Any],
-        text_queue: asyncio.Queue[str | None],
         previous_played: asyncio.Event,
     ) -> None:
         """Generate the text chunk by chunk and send each audio piece once ready."""
@@ -445,7 +443,7 @@ class QttsServer:
             chunker = chunking.IncrementalChunks(request["max_chars"])
             index = 0
             while True:
-                piece = await text_queue.get()
+                piece = await session.text_queue.get()
                 if piece is None:
                     break
                 for chunk in chunker.feed(piece):
@@ -483,9 +481,7 @@ class QttsServer:
         """
         session = _Session(writer)
         self.sessions.add(session)
-        text_queue: asyncio.Queue[str | None] = asyncio.Queue()
-        session.text_queue = text_queue
-        collector = asyncio.create_task(self._collect_text(reader, text_queue))
+        collector = asyncio.create_task(self._collect_text(reader, session.text_queue))
         previous_played: asyncio.Event | None = None
         try:
             await self._send(session, {"type": "queued"})
@@ -496,7 +492,7 @@ class QttsServer:
                 if session.stopped:
                     return
                 previous_played, self.last_played = self.last_played, session.played
-                await self._generate(session, request, text_queue, previous_played)
+                await self._generate(session, request, previous_played)
             # The client hangs up when its playback ends. Until then, the next
             # request does not get "play_now", so spoken requests do not overlap.
             await collector
