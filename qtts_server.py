@@ -78,7 +78,7 @@ from qtts_protocol import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import AsyncIterator, Callable, Iterator
 
 logger = logging.getLogger("qttsserv")
 LOG_MAX_BYTES = 1_000_000
@@ -177,6 +177,19 @@ def _next_audio(results: Iterator[Any]) -> bytes | None:
     if result is None:
         return None
     return np.array(result.audio, dtype=np.float32).tobytes()
+
+
+async def _text_chunks(
+    text_queue: asyncio.Queue[str | None],
+    max_chars: int,
+) -> AsyncIterator[str]:
+    """Yield the chunks of the queued text pieces until the None sentinel."""
+    chunker = chunking.IncrementalChunks(max_chars)
+    while (piece := await text_queue.get()) is not None:
+        for chunk in chunker.feed(piece):
+            yield chunk
+    for chunk in chunker.flush():
+        yield chunk
 
 
 async def _read_request(reader: asyncio.StreamReader) -> dict[str, Any] | None:
@@ -440,23 +453,8 @@ class QttsServer:
             session.play_task = asyncio.create_task(
                 self._grant_play(session, previous_played),
             )
-            chunker = chunking.IncrementalChunks(request["max_chars"])
             index = 0
-            while True:
-                piece = await session.text_queue.get()
-                if piece is None:
-                    break
-                for chunk in chunker.feed(piece):
-                    if not await self._emit_chunk(
-                        session,
-                        model,
-                        request,
-                        index,
-                        chunk,
-                    ):
-                        return
-                    index += 1
-            for chunk in chunker.flush():
+            async for chunk in _text_chunks(session.text_queue, request["max_chars"]):
                 if not await self._emit_chunk(session, model, request, index, chunk):
                     return
                 index += 1
