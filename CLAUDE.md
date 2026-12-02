@@ -10,7 +10,7 @@ The README has usage and design prose; this file is the map.
 - `qtts_server.py`: asyncio server (`QttsServer`), one loaded model, one
   generation at a time, swaps models on request. Single-instance lock file.
 - `qtts_client.py`: argparse CLI. Reads file/clipboard/stdin, starts the
-  server if absent, plays audio (`_Player`) or writes a file (`_write`).
+  server if absent, plays audio (`_Player`) or writes a file (`_consume`).
   `speak()` is the main flow; `main()` parses arguments.
 - `chunking.py`: text splitting (`split_chunks`, `IncrementalChunks` for
   piped stdin). Copied from an external repo; keep it self-contained.

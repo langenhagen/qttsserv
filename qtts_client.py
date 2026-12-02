@@ -456,46 +456,25 @@ class _Player:
         self._stream.close()
 
 
-def _play(events: queue.Queue[_Event], player: _Player, *, verbose: bool) -> None:
-    """Hand the frames to the player until playback ends or the server stops it."""
-    while True:
-        event = events.get()
-        if event is None:
-            return
-        if isinstance(event, SystemExit):
-            raise event
-        header, audio = event
-        if header["type"] == "chunk":
-            if verbose:
-                print(header["index"])
-            print(header["text"])
-        elif header["type"] == "audio":
-            player.add(audio)
-        elif header["type"] == "play_now":
-            player.release()
-        elif header["type"] == "finished_generating":
-            player.finish()
-        elif header["type"] == "stopped_request":
-            player.abort()
-            print("qtts: stopped", file=sys.stderr)
-            return
+def _print_chunk(header: dict[str, Any], *, verbose: bool) -> None:
+    """Print a chunk's text, preceded by its index with verbose."""
+    if verbose:
+        print(header["index"])
+    print(header["text"])
 
 
-def _write(
+def _consume(
     events: queue.Queue[_Event],
-    outfile: sf.SoundFile,
     player: _Player | None,
+    outfile: sf.SoundFile | None,
     *,
     verbose: bool,
 ) -> None:
-    """Write the frames to outfile; with a player, also play them.
+    """Print the chunk text; write the audio to outfile and play it with player.
 
     With a player, the loop runs until playback has ended or the server stops
     it. Without one, it ends once the server has finished generating.
     """
-    # PLC0415 import should be at the top-level of a file.
-    import numpy as np  # noqa: PLC0415 - lazy: only --out-file needs it
-
     while True:
         event = events.get()
         if event is None:
@@ -504,11 +483,10 @@ def _write(
             raise event
         header, audio = event
         if header["type"] == "chunk":
-            if verbose:
-                print(header["index"])
-            print(header["text"])
+            _print_chunk(header, verbose=verbose)
         elif header["type"] == "audio":
-            outfile.write(np.frombuffer(audio, dtype=np.float32))
+            if outfile is not None:
+                outfile.buffer_write(audio, "float32")
             if player is not None:
                 player.add(audio)
         elif header["type"] == "play_now" and player is not None:
@@ -676,14 +654,14 @@ def speak(
                             prebuffer_s,
                             lambda: events.put(None),
                         )
-                    _write(events, outfile, player, verbose=verbose)
+                    _consume(events, player, outfile, verbose=verbose)
             else:
                 player = _Player(
                     started_generating["sample_rate"],
                     prebuffer_s,
                     lambda: events.put(None),
                 )
-                _play(events, player, verbose=verbose)
+                _consume(events, player, None, verbose=verbose)
         finally:
             if player is not None:
                 player.close()
