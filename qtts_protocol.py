@@ -43,6 +43,7 @@ Responses (server -> client) to "speak":
     {"type": "loading_model", "model": "..."}  a different model is loaded first
     {"type": "started_generating", "model": "mlx-community/...",
      "sample_rate": 24000}
+    {"type": "play_now"}                all earlier requests have finished playing
     {"type": "chunk", "index": 0, "text": "..."}     a text chunk starts
     {"type": "audio", "audio_bytes": M} followed by M bytes of mono float32 PCM
     ... more audio frames, then more chunks ...
@@ -53,24 +54,28 @@ or {"type": "error", "message": "..."} instead, e.g. if the model fails to load.
 A "status" query gets one reply without starting a request:
 
     {"type": "status", "pid": 84213, "model": "mlx-community/...",
-     "queued": 0, "generating": 1, "playing": 0, "uptime_s": 11520,
+     "queued": 0, "generating": 1, "rendered": 0, "playing": 0,
+     "uptime_s": 11520,
      "log": "/Users/.../.cache/qttsserv/qttsserv.log"}
 
 The model is "none" while the server swaps models. Counts cover only requests
 that have not been stopped: queued before "started_generating", generating
-before "finished_generating", and playing after "finished_generating" while the
-client is still connected.
+before "finished_generating", then rendered until "play_now", and playing after
+"play_now" while the client is still connected.
 
 The client gives up if "queued" does not arrive promptly. After "queued" it
 waits a limited time for "started_generating" while earlier requests generate.
 A "loading_model" frame means the server is loading a different model; the
 client then waits longer. The limits are the *_TIMEOUT_S constants in
 qtts_client.py. After "finished_generating" the client keeps the connection open
-until its playback ends. Each "speak" request waits for its turn. A
-"stop_all_playback" request sends {"type": "stopped_request"} to every open "speak"
-connection, at any point of the sequence above, even after
-"finished_generating", and those clients stop at once. "stop_playback" does the
-same for the one request that holds the turn, generating or playing, and does
+until its playback ends. Each "speak" request waits for its turn to generate,
+but not for earlier playback: the server sends "play_now" once the previous
+request's client has hung up, and the client holds back its audio until then
+(a client that only writes a file ignores it). A "stop_all_playback" request
+sends {"type": "stopped_request"} to every open "speak" connection, at any
+point of the sequence above, even after "finished_generating", and those
+clients stop at once. "stop_playback" does the
+same for the one request that received "play_now" and has not ended, and does
 nothing if there is none.
 """
 

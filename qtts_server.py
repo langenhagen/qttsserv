@@ -9,17 +9,21 @@ random voice. A request with an instruction uses the VoiceDesign model to
 speak in the voice described in words. See qtts_protocol.py for the socket
 location and the message format.
 
-Each "speak" request waits for its turn, which includes earlier playback. The
-server replies "queued" at once, so the client knows its request was accepted,
-and sends "started_generating" when generation starts. A "stop_all_playback"
-request stops every "speak" request by sending {"type": "stopped_request"} to
-its client; a request still waiting for its turn leaves the queue without
-generating. A "stop_playback" request stops only the current request, the one
-that holds the turn, generating or playing; later requests keep their place.
+Each "speak" request waits for its turn to generate, one request at a time.
+Generation does not wait for earlier playback: the next request renders while
+the previous one is still playing. The server replies "queued" at once, so the
+client knows its request was accepted, and sends "started_generating" when
+generation starts. It sends "play_now" once all earlier requests have finished
+playing, so the clients play in the order of their requests; a client buffers
+the audio that arrives before. A "stop_all_playback" request stops every
+"speak" request by sending {"type": "stopped_request"} to its client; a request
+still waiting for its turn leaves the queue without generating. A
+"stop_playback" request stops only the current request, the one that has
+received "play_now" and not finished playing; later requests keep their place.
 A request stopped while generating ends at its next audio piece.
 Clients keep their connection open until their own playback ends, so that a
-stop can still reach them and the next request can start. A "status" query
-reports server info without starting a request or loading a model.
+stop can still reach them and the next request can start playing. A "status"
+query reports server info without starting a request or loading a model.
 
 All MLX work, i.e. loading, generating, and freeing memory, runs on one worker
 thread. So the GPU work never blocks the event loop, and only one request
@@ -58,7 +62,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from typing import IO, TYPE_CHECKING, Any
 
@@ -191,7 +195,8 @@ async def _read_request(reader: asyncio.StreamReader) -> dict[str, Any] | None:
 class _Session:
     """One connected "speak" request; stopped by "stop_all_playback".
 
-    started and done describe its progress for status queries.
+    started and done describe its progress for status queries. The played
+    event is set when the request ends, which lets the next request play.
     """
 
     writer: asyncio.StreamWriter
@@ -199,6 +204,8 @@ class _Session:
     text_queue: asyncio.Queue[str | None] | None = None
     started: bool = False
     done: bool = False
+    played: asyncio.Event = field(default_factory=asyncio.Event)
+    play_task: asyncio.Task[None] | None = None
 
 
 class QttsServer:
@@ -223,7 +230,11 @@ class QttsServer:
         # One model on one GPU: one request generates at a time.
         self.generation_lock = asyncio.Lock()
         self.sessions: set[_Session] = set()
-        # The request that holds the generation lock: generating or playing.
+        # The played event of the request that generated last; the next one
+        # plays after it. Starts out set, so the first request plays at once.
+        self.last_played = asyncio.Event()
+        self.last_played.set()
+        # The request that has received "play_now" and not yet ended.
         self.current_session: _Session | None = None
 
     # Any: whatever function returns.
@@ -267,7 +278,13 @@ class QttsServer:
             "generating": sum(
                 session.started and not session.done for session in sessions
             ),
-            "playing": sum(session.done for session in sessions),
+            "rendered": sum(
+                session.done and session is not self.current_session
+                for session in sessions
+            ),
+            "playing": sum(
+                session.done and session is self.current_session for session in sessions
+            ),
             "uptime_s": int(time.monotonic() - self.started_at),
             "log": str(LOG_PATH),
         }
@@ -293,7 +310,7 @@ class QttsServer:
             self._stop(session)
 
     def _stop_current(self) -> None:
-        """Stop the request that holds the turn; do nothing if there is none."""
+        """Stop the request that plays now; do nothing if there is none."""
         if self.current_session is not None:
             self._stop(self.current_session)
 
@@ -374,11 +391,24 @@ class QttsServer:
                 {"type": "loading_model", "model": model_id},
             )
 
+    async def _grant_play(
+        self,
+        session: _Session,
+        previous_played: asyncio.Event,
+    ) -> None:
+        """Send "play_now" once the previous request has ended."""
+        await previous_played.wait()
+        self.current_session = session
+        # A client that hung up is noticed by the request's own sends and reads.
+        with suppress(ConnectionError):
+            await self._send(session, {"type": "play_now"})
+
     async def _generate(
         self,
         session: _Session,
         request: dict[str, Any],
         text_queue: asyncio.Queue[str | None],
+        previous_played: asyncio.Event,
     ) -> None:
         """Generate the text chunk by chunk and send each audio piece once ready."""
         logger.info(
@@ -409,6 +439,9 @@ class QttsServer:
                 started_generating | {"sample_rate": model.sample_rate},
             )
             session.started = True
+            session.play_task = asyncio.create_task(
+                self._grant_play(session, previous_played),
+            )
             chunker = chunking.IncrementalChunks(request["max_chars"])
             index = 0
             while True:
@@ -443,7 +476,11 @@ class QttsServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
-        """Wait for this request's turn, generate it, and wait for its playback."""
+        """Wait for this request's turn, generate it, and wait for its playback.
+
+        The generation lock is free again once the audio is generated, so the
+        next request renders while this one plays.
+        """
         session = _Session(writer)
         self.sessions.add(session)
         text_queue: asyncio.Queue[str | None] = asyncio.Queue()
@@ -457,14 +494,17 @@ class QttsServer:
                 # "stop_all_playback" may have arrived while this one waited.
                 if session.stopped:
                     return
-                self.current_session = session
-                await self._generate(session, request, text_queue)
-                # The client hangs up when its playback ends. Hold the lock
-                # until then, so spoken requests do not overlap.
-                await collector
+                previous_played, self.last_played = self.last_played, session.played
+                await self._generate(session, request, text_queue, previous_played)
+            # The client hangs up when its playback ends. Until then, the next
+            # request does not get "play_now", so spoken requests do not overlap.
+            await collector
         finally:
             if self.current_session is session:
                 self.current_session = None
+            session.played.set()
+            if session.play_task is not None:
+                session.play_task.cancel()
             collector.cancel()
             with suppress(asyncio.CancelledError):
                 await collector

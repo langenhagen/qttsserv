@@ -320,6 +320,7 @@ def status() -> None:
         print(f"model: {header['model']}")
         print(f"queued: {header['queued']}")
         print(f"generating: {header['generating']}")
+        print(f"rendered: {header['rendered']}")
         print(f"playing: {header['playing']}")
         print(f"uptime: {_format_uptime(header['uptime_s'])}")
         print(f"log: {header['log']}")
@@ -362,8 +363,10 @@ class _Player:
 
     The callback runs on PortAudio's own thread, so the main thread stays free
     to take in frames and can stop playback at any moment with abort().
-    Playback starts once prebuffer_s seconds of audio are buffered, or at
-    finish(). While the server falls behind, the callback plays silence.
+    Playback starts once release() has been called and prebuffer_s seconds of
+    audio are buffered, or at finish() if that comes later. Until release(),
+    audio only piles up, so that an earlier request can finish playing first.
+    While the server falls behind, the callback plays silence.
     """
 
     # Any: sounddevice's cffi buffer and structs.
@@ -401,6 +404,7 @@ class _Player:
         self._buffer = bytearray()
         self._lock = threading.Lock()
         self._finishing = False
+        self._released = False
         self._started = False
         self._stream = sd.RawOutputStream(
             samplerate=sample_rate,
@@ -417,10 +421,18 @@ class _Player:
             self._stream.start()
 
     def add(self, audio: bytes) -> None:
-        """Buffer an audio piece; start playing once enough is buffered."""
+        """Buffer an audio piece; start playing once released and buffered enough."""
         with self._lock:
             self._buffer += audio
-            ready = len(self._buffer) >= self._prebuffer_bytes
+            ready = self._released and len(self._buffer) >= self._prebuffer_bytes
+        if ready:
+            self._start_once()
+
+    def release(self) -> None:
+        """Allow playback; start at once if enough audio is buffered already."""
+        with self._lock:
+            self._released = True
+            ready = self._finishing or len(self._buffer) >= self._prebuffer_bytes
         if ready:
             self._start_once()
 
@@ -431,7 +443,9 @@ class _Player:
             silence_frames = int(self._sample_rate * TRAILING_SILENCE_S)
             self._buffer += bytes(silence_frames * FLOAT32_BYTES)
             self._finishing = True
-        self._start_once()
+            released = self._released
+        if released:
+            self._start_once()
 
     def abort(self) -> None:
         """Stop playing at once, dropping what is still buffered."""
@@ -457,6 +471,8 @@ def _play(events: queue.Queue[_Event], player: _Player, *, verbose: bool) -> Non
             print(header["text"])
         elif header["type"] == "audio":
             player.add(audio)
+        elif header["type"] == "play_now":
+            player.release()
         elif header["type"] == "finished_generating":
             player.finish()
         elif header["type"] == "stopped_request":
@@ -495,6 +511,8 @@ def _write(
             outfile.write(np.frombuffer(audio, dtype=np.float32))
             if player is not None:
                 player.add(audio)
+        elif header["type"] == "play_now" and player is not None:
+            player.release()
         elif header["type"] == "finished_generating":
             if player is None:
                 return
