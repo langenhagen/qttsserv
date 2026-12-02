@@ -637,7 +637,15 @@ def speak(
         sender.start()
         player: _Player | None = None
         try:
-            if out_file is not None:
+            if out_file is None or read_aloud:
+                player = _Player(
+                    started_generating["sample_rate"],
+                    prebuffer_s,
+                    lambda: events.put(None),
+                )
+            if out_file is None:
+                _consume(events, player, None, verbose=verbose)
+            else:
                 # PLC0415 import should be at the top-level of a file.
                 import soundfile as sf  # noqa: PLC0415 - lazy: only --out-file needs it
 
@@ -648,20 +656,7 @@ def speak(
                     samplerate=started_generating["sample_rate"],
                     **_soundfile_write_options(out_file),
                 ) as outfile:
-                    if read_aloud:
-                        player = _Player(
-                            started_generating["sample_rate"],
-                            prebuffer_s,
-                            lambda: events.put(None),
-                        )
                     _consume(events, player, outfile, verbose=verbose)
-            else:
-                player = _Player(
-                    started_generating["sample_rate"],
-                    prebuffer_s,
-                    lambda: events.put(None),
-                )
-                _consume(events, player, None, verbose=verbose)
         finally:
             if player is not None:
                 player.close()
