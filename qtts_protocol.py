@@ -18,6 +18,7 @@ Any number of clients can be connected at once. Requests (client -> server):
      "max_chars": 300, "seed": 0}
     {"command": "text", "text": "..."}  zero or more, after "speak"
     {"command": "finish"}              once, after the last "text"
+    {"command": "stop_playback"}       stops the current request only
     {"command": "stop_all_playback"}
     {"command": "stop_server"}
     {"command": "status"}
@@ -68,7 +69,9 @@ qtts_client.py. After "finished_generating" the client keeps the connection open
 until its playback ends. Each "speak" request waits for its turn. A
 "stop_all_playback" request sends {"type": "stopped_request"} to every open "speak"
 connection, at any point of the sequence above, even after
-"finished_generating", and those clients stop at once.
+"finished_generating", and those clients stop at once. "stop_playback" does the
+same for the one request that holds the turn, generating or playing, and does
+nothing if there is none.
 """
 
 import json

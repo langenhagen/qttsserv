@@ -14,7 +14,9 @@ server replies "queued" at once, so the client knows its request was accepted,
 and sends "started_generating" when generation starts. A "stop_all_playback"
 request stops every "speak" request by sending {"type": "stopped_request"} to
 its client; a request still waiting for its turn leaves the queue without
-generating. A request stopped while generating ends at its next audio piece.
+generating. A "stop_playback" request stops only the current request, the one
+that holds the turn, generating or playing; later requests keep their place.
+A request stopped while generating ends at its next audio piece.
 Clients keep their connection open until their own playback ends, so that a
 stop can still reach them and the next request can start. A "status" query
 reports server info without starting a request or loading a model.
@@ -221,6 +223,8 @@ class QttsServer:
         # One model on one GPU: one request generates at a time.
         self.generation_lock = asyncio.Lock()
         self.sessions: set[_Session] = set()
+        # The request that holds the generation lock: generating or playing.
+        self.current_session: _Session | None = None
 
     # Any: whatever function returns.
     # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
@@ -268,21 +272,30 @@ class QttsServer:
             "log": str(LOG_PATH),
         }
 
+    def _stop(self, session: _Session) -> None:
+        """Stop one request and tell its client to stop playing."""
+        if session.stopped:
+            return
+        session.stopped = True
+        # Unblock a generator still waiting for the next piece of text.
+        if session.text_queue is not None:
+            session.text_queue.put_nowait(None)
+        if not session.writer.is_closing():
+            logger.info("stopping the running request")
+            session.writer.write(encode_frame({"type": "stopped_request"}))
+
     def _stop_all(self) -> None:
-        """Stop every request and tell its client to stop playing.
+        """Stop every request, also those still waiting for their turn.
 
         A request still waiting for its turn leaves the queue without generating.
         """
         for session in self.sessions:
-            if session.stopped:
-                continue
-            session.stopped = True
-            # Unblock a generator still waiting for the next piece of text.
-            if session.text_queue is not None:
-                session.text_queue.put_nowait(None)
-            if not session.writer.is_closing():
-                logger.info("stopping the running request")
-                session.writer.write(encode_frame({"type": "stopped_request"}))
+            self._stop(session)
+
+    def _stop_current(self) -> None:
+        """Stop the request that holds the turn; do nothing if there is none."""
+        if self.current_session is not None:
+            self._stop(self.current_session)
 
     async def _collect_text(
         self,
@@ -444,11 +457,14 @@ class QttsServer:
                 # "stop_all_playback" may have arrived while this one waited.
                 if session.stopped:
                     return
+                self.current_session = session
                 await self._generate(session, request, text_queue)
                 # The client hangs up when its playback ends. Hold the lock
                 # until then, so spoken requests do not overlap.
                 await collector
         finally:
+            if self.current_session is session:
+                self.current_session = None
             collector.cancel()
             with suppress(asyncio.CancelledError):
                 await collector
@@ -472,6 +488,10 @@ class QttsServer:
             if request["command"] == "stop_server":
                 logger.info("stop requested")
                 self.stop_requested.set()
+                return
+            if request["command"] == "stop_playback":
+                logger.info("stop current playback requested")
+                self._stop_current()
                 return
             if request["command"] == "stop_all_playback":
                 logger.info("stop all playback requested")

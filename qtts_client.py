@@ -60,6 +60,8 @@ Usage:
         chunk text is shown even without --verbose
     qtts_client.py --status
         show details about the running server
+    qtts_client.py --stop-playback
+        stop the current call; queued ones continue
     qtts_client.py --stop-all-playback
         stop all qtts calls, including queued ones; the server keeps running
     qtts_client.py --stop-server
@@ -249,6 +251,12 @@ def stop_server() -> None:
     """Ask the running server to exit; do nothing if none is running."""
     if _send_command("stop_server"):
         print("qtts: server stop request sent", file=sys.stderr)
+
+
+def stop_playback() -> None:
+    """Stop the current qtts call, if any; the server keeps running."""
+    if _send_command("stop_playback"):
+        print("qtts: current playback stop request sent", file=sys.stderr)
 
 
 def stop_all_playback() -> None:
@@ -517,6 +525,7 @@ def _format_settings(args: argparse.Namespace) -> str:
         "clipboard",
         "verbose",
         "status",
+        "stop_playback",
         "stop_all_playback",
         "stop_server",
         "out_file",
@@ -675,6 +684,9 @@ def _run_action(args: argparse.Namespace) -> bool:
     if args.stop_server:
         stop_server()
         return True
+    if args.stop_playback:
+        stop_playback()
+        return True
     if args.stop_all_playback:
         stop_all_playback()
         return True
@@ -818,6 +830,11 @@ def main() -> None:
         "--status",
         action="store_true",
         help="show server info, then exit",
+    )
+    parser.add_argument(
+        "--stop-playback",
+        action="store_true",
+        help="stop the current call and exit; queued ones continue",
     )
     parser.add_argument(
         "--stop-all-playback",
