@@ -540,42 +540,33 @@ def _wait_for_started_generating(
 ) -> dict[str, Any] | None:
     """Wait for "started_generating"; return None if the request was stopped."""
     sock.settimeout(ENQUEUE_TIMEOUT_S)
-    queued = False
-    loading = False
+    timeout_message = (
+        f"qtts: no reply from the server in {ENQUEUE_TIMEOUT_S:g} s, see {LOG_PATH}"
+    )
     try:
         while True:
             header = _next_frame(rfile)[0]
             if header["type"] == "queued":
-                queued = True
                 sock.settimeout(GENERATION_START_TIMEOUT_S)
+                timeout_message = (
+                    "qtts: no started_generating from the server in "
+                    f"{GENERATION_START_TIMEOUT_S:g} s after queuing, see {LOG_PATH}"
+                )
                 continue
             if header["type"] == "loading_model":
-                loading = True
-                print(
-                    f"qtts: loading model {header['model']}",
-                    file=sys.stderr,
-                )
+                print(f"qtts: loading model {header['model']}", file=sys.stderr)
                 sock.settimeout(MODEL_LOAD_TIMEOUT_S)
+                timeout_message = (
+                    "qtts: no started_generating from the server in "
+                    f"{MODEL_LOAD_TIMEOUT_S} s while loading the model, see {LOG_PATH}"
+                )
                 continue
             if header["type"] == "stopped_request":
                 print("qtts: stopped", file=sys.stderr)
                 return None
             return header
     except TimeoutError:
-        if loading:
-            sys.exit(
-                "qtts: no started_generating from the server in "
-                f"{MODEL_LOAD_TIMEOUT_S} s while loading the model, see {LOG_PATH}",
-            )
-        if queued:
-            sys.exit(
-                "qtts: no started_generating from the server in "
-                f"{GENERATION_START_TIMEOUT_S:g} s after queuing, see {LOG_PATH}",
-            )
-        sys.exit(
-            f"qtts: no reply from the server in {ENQUEUE_TIMEOUT_S:g} s, "
-            f"see {LOG_PATH}",
-        )
+        sys.exit(timeout_message)
     finally:
         # The frames that follow can take minutes of generation.
         sock.settimeout(None)
