@@ -122,6 +122,17 @@ playback of earlier calls, which stay in order. The server replies "queued" at
 once and sends "started_generating" when generation starts; a client that waits
 too long for its turn times out.
 
+## Testing
+
+```bash
+uv run pytest                      # all tests; they use a fake model: no GPU or audio needed
+uv run pytest tests/test_units.py  # unit tests only
+uv run pytest tests/test_e2e.py    # end-to-end tests only (real client and server)
+```
+
+The end-to-end tests start their own server on a temporary socket. You do not
+need to stop a running qtts server first, and the tests do not touch it.
+
 ## License
 
 See [LICENSE](LICENSE) file.

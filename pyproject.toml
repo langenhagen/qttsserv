@@ -20,8 +20,17 @@ environments = ["sys_platform == 'darwin'"]
 [tool.ruff.lint.per-file-ignores]
 # T201 print found: qtts_client.py is a CLI with intentional user-facing output.
 "qtts_client.py" = ["T201"]
+# Tests: no docstrings (names say it), asserts are the point, private access.
+# S101 assert, SLF001 private member, D1xx missing docstring, ANN401 Any in
+# fake signatures, INP001 no package, PLR2004 magic values, TC003 type-only import.
+"tests/*" = ["S101", "SLF001", "D1", "ANN401", "INP001", "PLR2004", "TC003"]
 
 [dependency-groups]
 dev = [
     "mypy>=2.4.1",
+    "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -19,7 +19,8 @@ The README has usage and design prose; this file is the map.
   rewrite, then calls `qtts`.
 
 Runtime state lives in `~/.cache/qttsserv/` (socket, lock, `qttsserv.log`).
-There are no tests and no CI.
+`tests/`: pytest unit and end-to-end tests (real client and server, fake
+model, no GPU or audio); run `uv run pytest`. No CI.
 
 ## Commands
 
@@ -29,8 +30,7 @@ There are no tests and no CI.
   `./qtts.sh --status`, `--stop-server`, `--stop-all-playback`.
 - Restart the server after editing `qtts_server.py` or `qtts_protocol.py`:
   `./qtts.sh --stop-server`; the next call starts the new code.
-- Lint/types: `source .venv/bin/activate && rf <file>` then `l3 <file>`
-  (local-only commands), and `mypy <file>`.
+- Types: `uv run mypy <file>`. Ruff settings are in `pyproject.toml`.
 - Shell scripts: follow the Shell Script Changes playbook in the global
   instructions (shellcheck, shfmt).
 
