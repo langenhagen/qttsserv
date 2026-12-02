@@ -391,18 +391,6 @@ class QttsServer:
             await self.run_mlx(results.close)
         return True
 
-    async def _send_loading_if_needed(
-        self,
-        session: _Session,
-        model_id: str,
-    ) -> None:
-        """Tell the client before the server loads a different model."""
-        if model_id != self.model_id:
-            await self._send(
-                session,
-                {"type": "loading_model", "model": model_id},
-            )
-
     async def _grant_play(
         self,
         session: _Session,
@@ -433,7 +421,12 @@ class QttsServer:
             request["seed"],
         )
         try:
-            await self._send_loading_if_needed(session, request["model"])
+            if request["model"] != self.model_id:
+                # The load below can take a while; tell the client first.
+                await self._send(
+                    session,
+                    {"type": "loading_model", "model": request["model"]},
+                )
             try:
                 model = await self.run_mlx(self.model_for, request["model"])
             # Report any load error, e.g. a mistyped model ID, to the client.
