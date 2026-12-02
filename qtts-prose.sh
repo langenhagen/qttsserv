@@ -64,9 +64,9 @@ QTTS speech options (passed to qtts unchanged):
     --verbose, -v            Show the model, settings, and chunk numbers
 
 --voice-design cannot be combined with --voice or --transcript. Use qtts
-directly for --stop-playback and --stop-server, which do not need a rewrite.
+directly for --stop-all-playback and --stop-server, which do not need a rewrite.
 Conversions wait for their turn like any other qtts call; use qtts
---stop-playback to stop every qtts call.
+--stop-all-playback to stop every qtts call.
 
   -h, --help       Show this help message and exit
 HELP

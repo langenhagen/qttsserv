@@ -11,7 +11,7 @@ location and the message format.
 
 Each "speak" request waits for its turn, which includes earlier playback. The
 server replies "queued" at once, so the client knows its request was accepted,
-and sends "started_generating" when generation starts. A "stop_playback"
+and sends "started_generating" when generation starts. A "stop_all_playback"
 request stops every "speak" request by sending {"type": "stopped_request"} to
 its client; a request still waiting for its turn leaves the queue without
 generating. A request stopped while generating ends at its next audio piece.
@@ -187,7 +187,7 @@ async def _read_request(reader: asyncio.StreamReader) -> dict[str, Any] | None:
 
 @dataclass(eq=False)
 class _Session:
-    """One connected "speak" request; stopped by "stop_playback".
+    """One connected "speak" request; stopped by "stop_all_playback".
 
     started and done describe its progress for status queries.
     """
@@ -292,7 +292,7 @@ class QttsServer:
         """Queue the request's text frames, then wait for the client to hang up.
 
         A None sentinel ends the text. After that the client keeps the
-        connection open while its audio plays, so that "stop_playback" can
+        connection open while its audio plays, so that "stop_all_playback" can
         still reach it; further frames from this client are ignored.
         """
         text_ended = False
@@ -441,7 +441,7 @@ class QttsServer:
             if session.stopped:
                 return
             async with self.generation_lock:
-                # "stop_playback" may have arrived while this one waited.
+                # "stop_all_playback" may have arrived while this one waited.
                 if session.stopped:
                     return
                 await self._generate(session, request, text_queue)
@@ -473,8 +473,8 @@ class QttsServer:
                 logger.info("stop requested")
                 self.stop_requested.set()
                 return
-            if request["command"] == "stop_playback":
-                logger.info("stop playback requested")
+            if request["command"] == "stop_all_playback":
+                logger.info("stop all playback requested")
                 self._stop_all()
                 return
             await self._serve_speak(request, reader, writer)

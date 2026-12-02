@@ -18,7 +18,7 @@ Any number of clients can be connected at once. Requests (client -> server):
      "max_chars": 300, "seed": 0}
     {"command": "text", "text": "..."}  zero or more, after "speak"
     {"command": "finish"}              once, after the last "text"
-    {"command": "stop_playback"}
+    {"command": "stop_all_playback"}
     {"command": "stop_server"}
     {"command": "status"}
 
@@ -66,7 +66,7 @@ A "loading_model" frame means the server is loading a different model; the
 client then waits longer. The limits are the *_TIMEOUT_S constants in
 qtts_client.py. After "finished_generating" the client keeps the connection open
 until its playback ends. Each "speak" request waits for its turn. A
-"stop_playback" request sends {"type": "stopped_request"} to every open "speak"
+"stop_all_playback" request sends {"type": "stopped_request"} to every open "speak"
 connection, at any point of the sequence above, even after
 "finished_generating", and those clients stop at once.
 """

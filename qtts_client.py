@@ -19,7 +19,7 @@ in a random voice. With --voice-design, the VoiceDesign model instead speaks in
 the voice described in words; it has no 0.6B variant and cannot be combined with
 --voice.
 
-Each qtts call waits for its turn. --stop-playback stops every client at once.
+Each qtts call waits for its turn. --stop-all-playback stops every client at once.
 Each client stays connected until its playback ends, so that a stop can still
 reach it.
 
@@ -60,7 +60,7 @@ Usage:
         chunk text is shown even without --verbose
     qtts_client.py --status
         show details about the running server
-    qtts_client.py --stop-playback
+    qtts_client.py --stop-all-playback
         stop all qtts calls, including queued ones; the server keeps running
     qtts_client.py --stop-server
         stop the running server, freeing its memory
@@ -251,9 +251,9 @@ def stop_server() -> None:
         print("qtts: server stop request sent", file=sys.stderr)
 
 
-def stop_playback() -> None:
+def stop_all_playback() -> None:
     """Stop every running qtts call, if any; the server keeps running."""
-    if _send_command("stop_playback"):
+    if _send_command("stop_all_playback"):
         print("qtts: playback stop request sent", file=sys.stderr)
 
 
@@ -517,7 +517,7 @@ def _format_settings(args: argparse.Namespace) -> str:
         "clipboard",
         "verbose",
         "status",
-        "stop_playback",
+        "stop_all_playback",
         "stop_server",
         "out_file",
         "read_aloud",
@@ -602,7 +602,7 @@ def speak(
     (unless read_aloud is set). The first prebuffer_s seconds of audio are held
     back before playback starts, to bridge the pauses in which the server
     generates slower than the speakers play. The connection stays open until
-    playback ends, so that --stop-playback can still send "stopped_request" to
+    playback ends, so that --stop-all-playback can still send "stopped_request" to
     this client.
     """
     with (
@@ -675,8 +675,8 @@ def _run_action(args: argparse.Namespace) -> bool:
     if args.stop_server:
         stop_server()
         return True
-    if args.stop_playback:
-        stop_playback()
+    if args.stop_all_playback:
+        stop_all_playback()
         return True
     return False
 
@@ -820,7 +820,7 @@ def main() -> None:
         help="show server info, then exit",
     )
     parser.add_argument(
-        "--stop-playback",
+        "--stop-all-playback",
         action="store_true",
         help="stop all qtts calls and exit; the server keeps running",
     )
