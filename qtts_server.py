@@ -486,6 +486,7 @@ class QttsServer:
         text_queue: asyncio.Queue[str | None] = asyncio.Queue()
         session.text_queue = text_queue
         collector = asyncio.create_task(self._collect_text(reader, text_queue))
+        previous_played: asyncio.Event | None = None
         try:
             await self._send(session, {"type": "queued"})
             if session.stopped:
@@ -502,13 +503,17 @@ class QttsServer:
         finally:
             if self.current_session is session:
                 self.current_session = None
-            session.played.set()
             if session.play_task is not None:
                 session.play_task.cancel()
             collector.cancel()
             with suppress(asyncio.CancelledError):
                 await collector
             self.sessions.discard(session)
+            # A client that only writes a file ends early but keeps its place in
+            # the order, so the next spoken request still waits for earlier audio.
+            if previous_played is not None:
+                await previous_played.wait()
+            session.played.set()
 
     async def handle_client(
         self,
