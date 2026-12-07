@@ -742,6 +742,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--temperature",
+        "--temp",
         type=float,
         default=1.3,
         help="randomness of the delivery: lower is steadier, higher livelier "

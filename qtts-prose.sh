@@ -44,7 +44,8 @@ QTTS speech options (passed to qtts unchanged):
                              --voice is used when this is omitted
   Delivery:
     --language NAME, -l      Language of the text (default: auto)
-    --temperature NUMBER     Delivery randomness (default: 1.3)
+    --temperature NUMBER, --temp NUMBER
+                             Delivery randomness (default: 1.3)
     --top-k NUMBER           Candidate sounds per step (default: 50)
     --top-p NUMBER           Share of likely sounds (default: 1.0)
     --repetition-penalty NUMBER
@@ -122,7 +123,7 @@ while [ "$#" -gt 0 ]; do
         out_file_given=true
         shift
         ;;
-    --voice | --voice-design | --transcript | --language | --temperature | --top-k | --top-p | --repetition-penalty | --max-tokens | --max-chars | --seed | --model-size | --prebuffer | -t | -l)
+    --voice | --voice-design | --transcript | --language | --temperature | --temp | --top-k | --top-p | --repetition-penalty | --max-tokens | --max-chars | --seed | --model-size | --prebuffer | -t | -l)
         [ "$#" -ge 2 ] || die "$1 requires an argument"
         qtts_args+=("$1" "$2")
         shift
