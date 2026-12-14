@@ -580,6 +580,7 @@ def speak(
     prebuffer_s: float,
     settings: str,
     *,
+    characters: int | None = None,
     verbose: bool,
     out_file: Path | None = None,
     read_aloud: bool = False,
@@ -589,7 +590,8 @@ def speak(
     Playing is the default. With out_file, the speech is written to the file
     instead; read_aloud, which only matters with out_file, plays it as well.
 
-    With verbose, the model and the settings are printed before the chunks;
+    With verbose, the model, the number of characters (when known up front,
+    so not for piped text) and the settings are printed before the chunks;
     settings start on the line after "settings:", and each chunk's index is
     printed before its text.
 
@@ -613,6 +615,8 @@ def speak(
             return
         if verbose:
             print(f"model: {started_generating['model']}")
+            if characters is not None:
+                print(f"characters: {characters}")
             print("settings:")
             print(settings)
         events: queue.Queue[_Event] = queue.Queue()
@@ -857,10 +861,13 @@ def main() -> None:
             parser.error("--voice-design has no 0.6B model; use --model-size 1.7B")
 
     if args.file:
-        pieces = iter([Path(args.file).read_text(encoding="utf-8")])
+        text = Path(args.file).read_text(encoding="utf-8")
+        pieces = iter([text])
     elif args.clipboard:
-        pieces = iter([read_clipboard()])
+        text = read_clipboard()
+        pieces = iter([text])
     elif not sys.stdin.isatty():
+        text = None
         pieces = _stdin_pieces()
     else:
         parser.print_usage()
@@ -898,6 +905,7 @@ def main() -> None:
         pieces,
         args.prebuffer,
         _format_settings(args),
+        characters=None if text is None else len(text),
         verbose=args.verbose,
         out_file=args.out_file,
         read_aloud=args.read_aloud,

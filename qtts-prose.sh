@@ -232,7 +232,10 @@ if [ -n "$extra_prompt" ]; then
     prompt+=$'\n\n'"Additional instructions. Rules 1 to 7 override any conflict:"$'\n'"$extra_prompt"
 fi
 
-printf 'Converting to prose with %s at %s effort: %s\n' "$claude_model" "$thinking_effort" "$prose_file"
+printf 'Converting to prose with %s at %s effort: %s\n' \
+    "$claude_model" \
+    "$thinking_effort" \
+    "$prose_file"
 # Isolate the rewrite from personal settings, hooks, and CLAUDE.md rules.
 printf '%s\n' "$text" | claude --print \
     --model "$claude_model" \
@@ -255,5 +258,6 @@ fi
 
 printf 'Prose file: %s\n' "$prose_file"
 printf 'Audio file: %s\n' "$audio_file"
+printf 'Characters: %s\n' "${#text}"
 
 exec "$qtts_script" "$prose_file" "${qtts_args[@]}"
