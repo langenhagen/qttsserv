@@ -90,9 +90,10 @@ printf 'One. Two.\n\nThree.' | qtts-prose           # rewrite piped text
 `qtts-prose` keeps the source wording, order, and meaning. It only changes what
 speech needs: spoken abbreviations and numbers, plain text for lists and tables,
 and a short description instead of code. The rewritten markdown and its audio
-file stay on the Desktop. Claude defaults to `sonnet` at `low` effort to keep
-the pass mechanical. Use `--model haiku` for a faster rewrite, and
-`--thinking-effort medium` or higher if a source proves hard to follow.
+file stay on the Desktop, or next to the audio file when `-o` is given.  
+Claude defaults to `sonnet` at `low` effort to keep the pass mechanical. Use
+`--model haiku` for a faster rewrite, and `--thinking-effort medium` or higher
+if a source proves hard to follow.
 
 
 ## How It Works

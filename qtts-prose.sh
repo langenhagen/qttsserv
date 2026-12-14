@@ -60,7 +60,9 @@ QTTS speech options (passed to qtts unchanged):
     --precision NAME         4, 5, 6, 8, or bf16 (default: bf16)
   Output:
     --out-file FILE, --output FILE, --out FILE, -o FILE
-                             Write audio to FILE instead of the Desktop MP3
+                             Write audio to FILE instead of the Desktop MP3;
+                             the prose file goes next to FILE as
+                             <FILE name without extension>-prose.md
     --read-aloud             Also play the audio while writing a file
     --verbose, -v            Show the model, settings, and chunk numbers
 
@@ -85,6 +87,7 @@ input_file=''
 extra_prompt=''
 precision_given=false
 out_file_given=false
+out_file=''
 qtts_args=()
 
 while [ "$#" -gt 0 ]; do
@@ -121,6 +124,7 @@ while [ "$#" -gt 0 ]; do
         [ "$#" -ge 2 ] || die "$1 requires an argument"
         qtts_args+=("$1" "$2")
         out_file_given=true
+        out_file="$2"
         shift
         ;;
     --voice | --voice-design | --transcript | --language | --temperature | --temp | --top-k | --top-p | --repetition-penalty | --max-tokens | --max-chars | --seed | --model-size | --prebuffer | -t | -l)
@@ -180,6 +184,11 @@ fi
 desktop="$HOME/Desktop"
 prose_file="$desktop/$name-prose.md"
 audio_file="${prose_file%.md}.mp3"
+if [ "$out_file_given" = true ]; then
+    out_base="$(basename "$out_file")"
+    prose_file="$(dirname -- "$out_file")/${out_base%.*}-prose.md"
+    audio_file="$out_file"
+fi
 
 read -r -d '' prompt <<'PROMPT' || true
 Convert the text given on stdin into a speech-friendly version for Qwen3-TTS.
