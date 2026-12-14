@@ -35,6 +35,8 @@ Usage:
         write the synthesized speech to out.wav instead of playing it
     qtts_client.py FILE --voice me.wav -o out.mp3
         write high-quality variable-bitrate MP3 to out.mp3 instead of playing it
+    qtts_client.py FILE --voice me.wav -o out.mp3 --overwrite
+        overwrite out.mp3 if it exists (otherwise an existing file is an error)
     qtts_client.py FILE --voice me.wav -o out.mp3 --read-aloud
         write the speech to out.mp3 and play it as well
     qtts_client.py --clipboard --voice me.wav
@@ -701,6 +703,12 @@ def main() -> None:
         help="write the generated audio to FILE instead of playing it",
     )
     parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="with --out-file, overwrite FILE if it exists; "
+        "without --overwrite an existing FILE is an error",
+    )
+    parser.add_argument(
         "--read-aloud",
         action="store_true",
         help="with --out-file, also play the audio while writing it; "
@@ -833,6 +841,9 @@ def main() -> None:
 
     if _run_action(args):
         return
+
+    if args.out_file and args.out_file.exists() and not args.overwrite:
+        parser.error(f"{args.out_file} exists; pass --overwrite to replace it")
 
     voice_design = args.voice_design.strip() if args.voice_design else None
     if args.voice_design is not None:

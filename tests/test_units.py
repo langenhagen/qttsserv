@@ -205,3 +205,18 @@ def test_wait_for_started_generating_results() -> None:
         assert qtts_client._wait_for_started_generating(client, rfile) == HELLO_FRAME
         server.sendall(encode_frame({"type": "stopped_request"}))
         assert qtts_client._wait_for_started_generating(client, rfile) is None
+
+
+def test_main_refuses_an_existing_out_file_without_overwrite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out_file = tmp_path / "out.wav"
+    out_file.write_bytes(b"old")
+    monkeypatch.setattr("sys.argv", ["qtts", "--out-file", str(out_file)])
+    with pytest.raises(SystemExit) as exit_info:
+        qtts_client.main()
+    assert exit_info.value.code == 2
+    assert "pass --overwrite to replace" in capsys.readouterr().err
+    assert out_file.read_bytes() == b"old"

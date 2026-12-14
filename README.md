@@ -41,6 +41,7 @@ qtts FILE --voice me.wav --transcript me.txt                 # speak a text file
 qtts FILE --voice me.wav                                     # voice-clone the voice from me.wav; use transcript.txt beside it if present
 qtts FILE --voice-design "A deep, calm male voice"           # describe a new voice (1.7B only)
 qtts FILE --voice me.wav --out-file out.wav                  # write audio to a file instead of playing
+qtts FILE --voice me.wav --out-file out.mp3 --overwrite      # overwrite out.mp3 if it exists (default: error)
 qtts FILE --voice me.wav --out-file out.mp3 --read-aloud     # write the file and play it as well
 qtts --clipboard --voice me.wav                              # use the contents of the clipboard as input
 printf 'One. Two.\n\nThree.' | qtts                          # stream piped text as it arrives
@@ -82,6 +83,7 @@ qtts-prose --help
 qtts-prose FILE --voice me.wav --language german    # write prose and audio to Desktop
 qtts-prose --clipboard --voice me.wav               # rewrite the clipboard
 qtts-prose --out-file out.wav FILE                  # choose a different output path and filetype
+qtts-prose --overwrite FILE                         # overwrite existing prose and audio files (default: error)
 qtts-prose --read-aloud FILE                        # also play the audio while writing the MP3
 qtts-prose --model haiku --thinking-effort medium --extra-prompt 'Read dates in full.' FILE
 printf 'One. Two.\n\nThree.' | qtts-prose           # rewrite piped text

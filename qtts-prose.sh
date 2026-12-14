@@ -63,6 +63,8 @@ QTTS speech options (passed to qtts unchanged):
                              Write audio to FILE instead of the Desktop MP3;
                              the prose file goes next to FILE as
                              <FILE name without extension>-prose.md
+    --overwrite              Overwrite the prose and audio files if they
+                             exist; without it an existing file is an error
     --read-aloud             Also play the audio while writing a file
     --verbose, -v            Show the model, settings, and chunk numbers
 
@@ -88,6 +90,7 @@ extra_prompt=''
 precision_given=false
 out_file_given=false
 out_file=''
+overwrite=false
 qtts_args=()
 
 while [ "$#" -gt 0 ]; do
@@ -131,6 +134,10 @@ while [ "$#" -gt 0 ]; do
         [ "$#" -ge 2 ] || die "$1 requires an argument"
         qtts_args+=("$1" "$2")
         shift
+        ;;
+    --overwrite)
+        overwrite=true
+        qtts_args+=("$1")
         ;;
     --verbose | -v | --read-aloud)
         qtts_args+=("$1")
@@ -188,6 +195,12 @@ if [ "$out_file_given" = true ]; then
     out_base="$(basename "$out_file")"
     prose_file="$(dirname -- "$out_file")/${out_base%.*}-prose.md"
     audio_file="$out_file"
+fi
+
+if [ "$overwrite" = false ]; then
+    for existing in "$prose_file" "$audio_file"; do
+        [ ! -e "$existing" ] || die "$existing exists; pass --overwrite to replace it"
+    done
 fi
 
 read -r -d '' prompt <<'PROMPT' || true
