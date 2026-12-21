@@ -68,6 +68,7 @@ QTTS speech options (passed to qtts unchanged):
     --read-aloud             Also play the audio while writing a file
     --verbose, -v            Show the model, settings, and chunk numbers
 
+
 --voice-design cannot be combined with --voice or --transcript. Use qtts
 directly for --stop-all-playback and --stop-server, which do not need a rewrite.
 Conversions wait for their turn like any other qtts call; use qtts
@@ -87,7 +88,6 @@ thinking_effort=low
 use_clipboard=false
 input_file=''
 extra_prompt=''
-precision_given=false
 out_file_given=false
 out_file=''
 overwrite=false
@@ -120,7 +120,6 @@ while [ "$#" -gt 0 ]; do
     --precision)
         [ "$#" -ge 2 ] || die "$1 requires an argument"
         qtts_args+=("$1" "$2")
-        precision_given=true
         shift
         ;;
     --out-file | --output | --out | -o)
@@ -248,10 +247,7 @@ printf '%s\n' "$text" | claude --print \
 
 [ -s "$prose_file" ] || die "claude produced no output for $prose_file"
 
-if [ "$precision_given" = false ]; then
-    # qtts defaults to 4 bits; qtts-prose uses the full-precision model.
-    qtts_args+=(--precision bf16)
-fi
+export QTTS_CONFIG_SECTION=qtts-prose
 if [ "$out_file_given" = false ]; then
     qtts_args+=(--out-file "$audio_file")
 fi

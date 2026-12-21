@@ -19,6 +19,7 @@ generating.
   input, saves it as `~/Desktop/<name>-prose.md`, and writes an MP3 beside it as
   `~/Desktop/<name>-prose.mp3`; link it into `PATH` as `qtts-prose`.
 - `qtts_protocol.py` holds the socket location and the message format.
+- `qtts_config.py` reads the optional config file.
 - `chunking.py` splits the text into chunks; copied from my
   [qwen3-tts-hello](https://github.com/langenhagen/experiments-and-tutorials/blob/master/Python/qwen3-tts-hello/chunking.py).
 
@@ -30,13 +31,22 @@ If not already running, the first CLI invocation starts the server.
 uv sync
 sudo ln -sf "$PWD/qtts.sh" /usr/local/bin/qtts              # link the CLI so you can use it everywhere
 sudo ln -sf "$PWD/qtts-prose.sh" /usr/local/bin/qtts-prose  # link the prose CLI
+
+# optional: set a permanent config
+mkdir -p ~/.config/qttsserv
+cp config.sample.toml ~/.config/qttsserv/config.toml
 ```
+
+## Configuration
+
+Optional defaults live in `~/.config/qttsserv/config.toml`, see `config.sample.toml`.  
+CLI arguments override them.  
 
 ## Usage
 
 ```bash
 qtts --help
-qtts FILE                                                    # speak a text file in random voice
+qtts FILE                                                    # speak a text file in a random voice
 qtts FILE --voice me.wav --transcript me.txt                 # speak a text file in a more accurately cloned voice
 qtts FILE --voice me.wav                                     # voice-clone the voice from me.wav; use transcript.txt beside it if present
 qtts FILE --voice-design "A deep, calm male voice"           # describe a new voice (1.7B only)

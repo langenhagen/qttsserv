@@ -6,8 +6,8 @@ Reads text from a file, a pipe, or the clipboard, sends it to the server, and
 plays the speech while the server is still generating it. With --out-file, the
 generated speech is written to FILE instead of being played. An .mp3 suffix
 writes high-quality variable-bitrate MP3; other suffixes use WAV. Piped text
-is sent as it arrives, so speaking can start before the producer exits. Starts
-the server in the background if it is not running; the server then keeps
+is sent as it arrives, so speaking can start before the producer exits.
+Starts the server in the background if it is not running; the server then keeps
 running after this client exits. The server is never restarted automatically
 after a failure.
 
@@ -18,6 +18,9 @@ to the voice recording is used when present. Without --voice, the model speaks
 in a random voice. With --voice-design, the VoiceDesign model instead speaks in
 the voice described in words; it has no 0.6B variant and cannot be combined with
 --voice.
+
+Defaults for the options below can be set in ~/.config/qttsserv/config.toml (see
+qtts_config.py and config.sample.toml); a CLI argument overrides the config file.
 
 Each qtts call waits for its turn. --stop-all-playback stops every client at once.
 Each client stays connected until its playback ends, so that a stop can still
@@ -87,6 +90,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+import qtts_config
 from qtts_protocol import (
     DEFAULT_MODEL_SIZE,
     DEFAULT_PRECISION,
@@ -515,6 +519,16 @@ def _transcript_path(voice: Path | None, transcript: Path | None) -> Path | None
     return None
 
 
+def _config_argv(cli_args: argparse.Namespace) -> list[str]:
+    """Return the config file's defaults as CLI flags, for the section in the environment."""
+    voice_group = {"voice", "voice_design", "transcript"}
+    cli_given = {key for key in voice_group if getattr(cli_args, key) is not None}
+    options = qtts_config.load_options(
+        os.environ.get(qtts_config.SECTION_ENV, qtts_config.QTTS_SECTION), cli_given
+    )
+    return qtts_config.to_argv(options)
+
+
 def _format_settings(args: argparse.Namespace) -> str:
     """Return the speech settings of args as long-form CLI flags, defaults included."""
     # The input file and the action flags are no speech settings.
@@ -845,6 +859,8 @@ def main() -> None:
 
     if _run_action(args):
         return
+    # The config's flags come first, so the real arguments override them.
+    args = parser.parse_args([*_config_argv(args), *sys.argv[1:]])
 
     if args.out_file and args.out_file.exists() and not args.overwrite:
         parser.error(f"{args.out_file} exists; pass --overwrite to replace it")

@@ -12,6 +12,7 @@ The README has usage and design prose; this file is the map.
 - `qtts_client.py`: argparse CLI. Reads file/clipboard/stdin, starts the
   server if absent, plays audio (`_Player`) or writes a file (`_consume`).
   `speak()` is the main flow; `main()` parses arguments.
+- `qtts_config.py`: optional `~/.config/qttsserv/config.toml`; see its docstring.
 - `chunking.py`: text splitting (`split_chunks`, `IncrementalChunks` for
   piped stdin). Copied from an external repo; keep it self-contained.
 - `qtts.sh`: wrapper that runs the client in `.venv` (also pauses a GPU-heavy
@@ -40,8 +41,8 @@ model, no GPU or audio); run `uv run pytest`. No CI.
   `qtts_client.py`.
 - Client and server must agree on the protocol; change both sides plus the
   `qtts_protocol.py` docstring in one change.
-- Changing a CLI flag: update the argparse help, the README usage block, and
-  `qtts-prose.sh` if it forwards the flag.
+- Changing a CLI flag: update argparse help, README, `qtts-prose.sh` (if
+  forwarded), `QTTS_KEYS` and `config.sample.toml` (if configurable).
 - Generation is slow and uses GPU memory. Verify with short texts
   (`printf 'Hello.' | ./qtts.sh --out-file "$PWD/.tmp/t.wav"`) and delete
   `.tmp/` afterwards. Do not load a second model size unless needed.
