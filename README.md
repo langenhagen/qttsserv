@@ -6,21 +6,23 @@ Keeps one [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) model loaded in a
 background process and streams its speech to the speakers while it is still
 generating.
 
-- `qtts_server.py` loads one model with
+- [`qtts_server.py`](qtts_server.py) loads one model with
   [mlx-audio](https://github.com/Blaizzy/mlx-audio) and serves any number of
   clients, but generates for one request at a time. A request for another
   model drops the loaded model from memory first.
-- `qtts_client.py` reads the text from a file, the clipboard, or stdin, and
-  plays the audio as it arrives, or writes it to a file.
-  Ctrl-C stops playback and generation.
-- `qtts.sh` runs the client through the project venv; link it into `PATH` as
-  `qtts`.
-- `qtts-prose.sh` asks Claude for a faithful, speech-friendly version of the
-  input, saves it as `~/Desktop/<name>-prose.md`, and writes an MP3 beside it as
-  `~/Desktop/<name>-prose.mp3`; link it into `PATH` as `qtts-prose`.
-- `qtts_protocol.py` holds the socket location and the message format.
-- `qtts_config.py` reads the optional config file.
-- `chunking.py` splits the text into chunks; copied from my
+- [`qtts_client.py`](qtts_client.py) reads the text from a file, the
+  clipboard, or stdin, and plays the audio as it arrives, or writes it to a
+  file. Ctrl-C stops playback and generation.
+- [`qtts.sh`](qtts.sh) runs the client through the project venv; link it into
+  `PATH` as `qtts`.
+- [`qtts-prose.sh`](qtts-prose.sh) asks Claude for a faithful, speech-friendly
+  version of the input, saves it as `~/Desktop/<name>-prose.md`, and writes an
+  MP3 beside it as `~/Desktop/<name>-prose.mp3`; link it into `PATH` as
+  `qtts-prose`.
+- [`qtts_protocol.py`](qtts_protocol.py) holds the socket location and the
+  message format.
+- [`qtts_config.py`](qtts_config.py) reads the optional config file.
+- [`chunking.py`](chunking.py) splits the text into chunks; copied from my
   [qwen3-tts-hello](https://github.com/langenhagen/experiments-and-tutorials/blob/master/Python/qwen3-tts-hello/chunking.py).
 
 If not already running, the first CLI invocation starts the server.
@@ -39,7 +41,7 @@ cp config.sample.toml ~/.config/qttsserv/config.toml
 
 ## Configuration
 
-Optional defaults live in `~/.config/qttsserv/config.toml`, see `config.sample.toml`.  
+Optional defaults live in `~/.config/qttsserv/config.toml`, see [`config.sample.toml`](config.sample.toml).  
 CLI arguments override them.  
 
 ## Usage

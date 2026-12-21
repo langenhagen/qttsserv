@@ -2,6 +2,7 @@
 #
 # QTTS prose: turn text into a faithful, speech-friendly version and write it
 # as an MP3.
+#
 # author: andreasl
 set -euo pipefail
 
