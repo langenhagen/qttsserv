@@ -60,9 +60,12 @@ Usage:
     qtts_client.py FILE --voice me.wav --prebuffer 2.3
         start playing after 2.3 s of audio are ready instead of at once (the
         default); potentially avoids short pauses on slow machines
+    qtts_client.py FILE --voice me.wav -o out.mp3 --verify true
+        regenerate chunks whose speech runs away from the text; each chunk
+        plays only after its check
     qtts_client.py FILE --voice me.wav --verbose
-        also show the model, the CLI settings, and the chunk numbers; the
-        chunk text is shown even without --verbose
+        also show the model, the CLI settings, the chunk numbers, and failed
+        --verify attempts; the chunk text is shown even without --verbose
     qtts_client.py --status
         show details about the running server
     qtts_client.py --stop-playback
@@ -495,6 +498,12 @@ def _consume(
                 outfile.buffer_write(audio, "float32")
             if player is not None:
                 player.add(audio)
+        elif header["type"] == "chunk_retry" and verbose:
+            print(
+                f"qtts: chunk {header['index']} attempt {header['attempt']} "
+                f"failed ({header['reason']}), regenerating",
+                file=sys.stderr,
+            )
         elif header["type"] == "play_now" and player is not None:
             player.release()
         elif header["type"] == "finished_generating":
@@ -517,6 +526,14 @@ def _transcript_path(voice: Path | None, transcript: Path | None) -> Path | None
         if beside_voice.is_file():
             return beside_voice
     return None
+
+
+def _true_or_false(value: str) -> bool:
+    """Parse "true" or "false" (any case) for argparse."""
+    if value.lower() not in {"true", "false"}:
+        msg = f"invalid value {value!r}, use true or false"
+        raise argparse.ArgumentTypeError(msg)
+    return value.lower() == "true"
 
 
 def _config_argv(cli_args: argparse.Namespace) -> list[str]:
@@ -736,8 +753,8 @@ def main() -> None:
         "--verbose",
         "-v",
         action="store_true",
-        help="show the model, the CLI settings, and the chunk numbers; chunk "
-        "text is always shown",
+        help="show the model, the CLI settings, the chunk numbers, and failed "
+        "--verify attempts; chunk text is always shown",
     )
     parser.add_argument(
         "--voice",
@@ -836,6 +853,15 @@ def main() -> None:
         "(default: %(default)s)",
     )
     parser.add_argument(
+        "--verify",
+        type=_true_or_false,
+        default=False,
+        metavar="true|false",
+        help="check each chunk for runaway speech by its length and with "
+        "Parakeet speech recognition, and regenerate a failed chunk; each chunk "
+        "plays only after its check (default: off; on in qtts-prose)",
+    )
+    parser.add_argument(
         "--status",
         action="store_true",
         help="show server info, then exit",
@@ -917,6 +943,7 @@ def main() -> None:
             },
             "max_chars": args.max_chars,
             "seed": args.seed,
+            "verify": args.verify,
         },
         pieces,
         args.prebuffer,

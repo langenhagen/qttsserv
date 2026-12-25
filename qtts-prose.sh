@@ -67,6 +67,8 @@ QTTS speech options (passed to qtts unchanged):
     --overwrite              Overwrite the prose and audio files if they
                              exist; without it an existing file is an error
     --read-aloud             Also play the audio while writing a file
+    --verify true|false      Regenerate chunks whose speech runs away from
+                             the text (default: true)
     --verbose, -v            Show the model, settings, and chunk numbers
 
 
@@ -130,7 +132,7 @@ while [ "$#" -gt 0 ]; do
         out_file="$2"
         shift
         ;;
-    --voice | --voice-design | --transcript | --language | --temperature | --temp | --top-k | --top-p | --repetition-penalty | --max-tokens | --max-chars | --seed | --model-size | --prebuffer | -t | -l)
+    --voice | --voice-design | --transcript | --language | --temperature | --temp | --top-k | --top-p | --repetition-penalty | --max-tokens | --max-chars | --seed | --model-size | --prebuffer | --verify | -t | -l)
         [ "$#" -ge 2 ] || die "$1 requires an argument"
         qtts_args+=("$1" "$2")
         shift

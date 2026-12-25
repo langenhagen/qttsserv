@@ -13,6 +13,7 @@ The README has usage and design prose; this file is the map.
   server if absent, plays audio (`_Player`) or writes a file (`_consume`).
   `speak()` is the main flow; `main()` parses arguments.
 - `qtts_config.py`: optional `~/.config/qttsserv/config.toml`; see its docstring.
+- `qtts_verify.py`: runaway check for `--verify`; tuning constants on top.
 - `chunking.py`: text splitting (`split_chunks`, `IncrementalChunks` for
   piped stdin). Copied from an external repo; keep it self-contained.
 - `qtts.sh`: wrapper that runs the client in `.venv` (also pauses a GPU-heavy

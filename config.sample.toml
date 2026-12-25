@@ -2,7 +2,8 @@
 # Copy it to ~/.config/qttsserv/config.toml and keep what you need.
 #
 # A CLI argument overrides this file.
-# Note that booleans that are set to true here cannot be switched off from the CLI.
+# Note that booleans that are set to true here cannot be switched off from the CLI,
+# except verify, which takes --verify true or --verify false.
 # Each key corresponds to a CLI flag with dashes as underscores.
 
 [qtts]
@@ -22,6 +23,7 @@ precision = "4"      # 4, 5, 6, 8 or bf16
 prebuffer = 0.0
 verbose = false
 read_aloud = false
+verify = false  # regenerate runaway chunks; override with --verify true|false
 
 [qtts-prose]
 # Inherits [qtts]; what is set here overrides it.
@@ -45,3 +47,4 @@ precision = "bf16"
 prebuffer = 0.0
 verbose = false
 read_aloud = false
+verify = true  # needed because [qtts] sets verify = false, which qtts-prose inherits

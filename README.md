@@ -62,6 +62,7 @@ qtts FILE --voice me.wav --temperature 0.7                   # steadier delivery
 qtts FILE --voice me.wav --seed 42                           # same delivery on every run; default 0 is random
 qtts FILE --voice me.wav --model-size 0.6B --precision bf16  # smaller model, full precision
 qtts FILE --voice me.wav --prebuffer 2.3                     # prebuffer to avoid pauses on slow machines
+qtts FILE --voice me.wav --out-file out.mp3 --verify true   # regenerate chunks whose speech runs away from the text
 qtts FILE --voice me.wav --verbose                           # also show model, settings, and chunk numbers
 qtts --status                                                # show details about the running server
 qtts --stop-playback                                         # stop the current call; queued ones continue
@@ -97,6 +98,7 @@ qtts-prose --clipboard --voice me.wav               # rewrite the clipboard
 qtts-prose --out-file out.wav FILE                  # choose a different output path and filetype
 qtts-prose --overwrite FILE                         # overwrite existing prose and audio files (default: error)
 qtts-prose --read-aloud FILE                        # also play the audio while writing the MP3
+qtts-prose --verify false FILE                      # skip the runaway check (default: on)
 qtts-prose --model haiku --thinking-effort medium --extra-prompt 'Read dates in full.' FILE
 printf 'One. Two.\n\nThree.' | qtts-prose           # rewrite piped text
 ```
@@ -126,6 +128,12 @@ The server splits the text into chunks and generates each chunk in streaming
 mode. It sends about every 2 s of audio to the client while it still generates
 the rest of the chunk, so playback starts before the whole text is done. If the
 client disconnects, for example on Ctrl-C, the server aborts the generation.
+
+With `--verify true` (default in `qtts-prose`), the server holds back each
+chunk's audio and checks it for runaway speech. First, it checks its length,
+then it checks a Parakeet transcript against the text. A failed chunk is
+generated again, up to 2 retries. If the last one still fails, it will be used
+despite failure.
 
 When stdin is a pipe, the client sends text to the server as the producer
 writes it. The server speaks each chunk as soon as its boundaries are final,

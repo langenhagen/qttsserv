@@ -15,7 +15,7 @@ Any number of clients can be connected at once. Requests (client -> server):
      "instruct": null,
      "sampling": {"temperature": 1.3, "top_k": 50, "top_p": 1.0,
                   "repetition_penalty": 1.5, "max_tokens": 900},
-     "max_chars": 300, "seed": 0}
+     "max_chars": 300, "seed": 0, "verify": false}
     {"command": "text", "text": "..."}  zero or more, after "speak"
     {"command": "finish"}              once, after the last "text"
     {"command": "stop_playback"}       stops the current request only
@@ -31,6 +31,10 @@ A null ref_audio speaks in a random voice; no voice is cloned. A non-null
 instruct instead describes a new voice for the VoiceDesign model to speak in;
 that model has no 0.6B variant and ignores ref_audio.
 
+With "verify" true, the server checks each chunk for runaway speech (see
+qtts_verify.py) before it sends the chunk's audio, and generates a failed
+chunk again. The chunk's audio then arrives in one "audio" frame.
+
 A "speak" request may stream its text: the client sends "text" frames as text
 arrives, then "finish" at the end. The server speaks every chunk as soon as the
 text received so far determines it, and sends "finished_generating" after
@@ -45,11 +49,16 @@ Responses (server -> client) to "speak":
      "sample_rate": 24000}
     {"type": "play_now"}                all earlier requests have finished playing
     {"type": "chunk", "index": 0, "text": "..."}     a text chunk starts
+    {"type": "chunk_retry", "index": 0, "attempt": 1, "reason": "..."}
+                                        with "verify": the attempt failed the
+                                        check; the chunk is generated again
     {"type": "audio", "audio_bytes": M} followed by M bytes of mono float32 PCM
     ... more audio frames, then more chunks ...
     {"type": "finished_generating"}
 
-or {"type": "error", "message": "..."} instead, e.g. if the model fails to load.
+or {"type": "error", "message": "..."} instead of the next frame, e.g. if the
+model fails to load, or, with "verify", if speech recognition fails after some
+chunks have been sent.
 
 A "status" query gets one reply without starting a request:
 

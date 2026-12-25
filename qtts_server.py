@@ -39,6 +39,13 @@ boundaries are final, in streaming mode: mlx-audio yields about every 2 s of
 audio while it is still generating the rest of the chunk, and the server sends
 each piece on right away.
 
+A request with "verify" instead holds back each chunk's audio until the chunk
+passes the runaway checks of qtts_verify.py, and generates a failed chunk again;
+the client gets a "chunk_retry" frame for each failed attempt. The Parakeet
+speech recognition model for this check loads on the first such request and
+stays loaded beside the TTS model until no "verify" request has generated for
+qtts_verify.STT_IDLE_UNLOAD_S seconds.
+
 A lock file ensures that at most one server per user runs. A second server
 exits with code 0 right away, without loading a model.
 
@@ -67,6 +74,7 @@ from logging.handlers import RotatingFileHandler
 from typing import IO, TYPE_CHECKING, Any
 
 import chunking
+import qtts_verify
 from qtts_protocol import (
     DEFAULT_MODEL,
     HEADER_LENGTH,
@@ -81,6 +89,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
 
 logger = logging.getLogger("qttsserv")
+FLOAT32_BYTES = 4
 LOG_MAX_BYTES = 1_000_000
 LOG_BACKUPS = 2
 
@@ -208,8 +217,9 @@ async def _read_request(reader: asyncio.StreamReader) -> dict[str, Any] | None:
 class _Session:
     """One connected "speak" request; stopped by "stop_all_playback".
 
-    started and done describe its progress for status queries. The played
-    event is set when the request ends, which lets the next request play.
+    started and done describe its progress for status queries. finished is set
+    once generation has ended, also after an error. The played event is set when
+    the request ends, which lets the next request play.
     """
 
     writer: asyncio.StreamWriter
@@ -217,6 +227,7 @@ class _Session:
     text_queue: asyncio.Queue[str | None] = field(default_factory=asyncio.Queue)
     started: bool = False
     done: bool = False
+    finished: bool = False
     played: asyncio.Event = field(default_factory=asyncio.Event)
     play_task: asyncio.Task[None] | None = None
 
@@ -237,6 +248,9 @@ class QttsServer:
         """Keep the model, the MLX worker thread, the stop signal, and start time."""
         self.model_id: str | None = model_id
         self.model = model
+        # Parakeet for "verify" requests; loaded on first use, dropped when idle.
+        self.stt_model: Any = None
+        self.stt_unload_task: asyncio.Task[None] | None = None
         self.executor = executor
         self.stop_requested = stop_requested
         self.started_at = started_at
@@ -279,6 +293,36 @@ class QttsServer:
             self.model = _load_model(model_id)
             self.model_id = model_id
         return self.model
+
+    def transcribe(self, audio: bytes, sample_rate: int) -> str:
+        """Return what Parakeet hears in audio, loading it on first use.
+
+        Runs on the MLX worker thread.
+        """
+        if self.stt_model is None:
+            logger.info("loading speech recognition model %s", qtts_verify.STT_MODEL)
+            self.stt_model = qtts_verify.load_stt()
+        return qtts_verify.transcribe(self.stt_model, audio, sample_rate)
+
+    def _unload_stt(self) -> None:
+        """Drop Parakeet from memory. Runs on the MLX worker thread."""
+        if self.stt_model is None:
+            return
+        logger.info("unloading speech recognition model %s", qtts_verify.STT_MODEL)
+        self.stt_model = None
+        gc.collect()
+        _release_cached_memory()
+
+    async def _unload_stt_when_idle(self) -> None:
+        """Drop Parakeet once no "verify" request has generated for a while."""
+        await asyncio.sleep(qtts_verify.STT_IDLE_UNLOAD_S)
+        await self.run_mlx(self._unload_stt)
+
+    def _cancel_stt_unload(self) -> None:
+        """Keep Parakeet loaded: a "verify" request generates now."""
+        if self.stt_unload_task is not None:
+            self.stt_unload_task.cancel()
+            self.stt_unload_task = None
 
     def _status_reply(self) -> dict[str, Any]:
         """Return a status snapshot for one status query."""
@@ -329,20 +373,21 @@ class QttsServer:
     async def _collect_text(
         self,
         reader: asyncio.StreamReader,
-        text_queue: asyncio.Queue[str | None],
+        session: _Session,
     ) -> None:
         """Queue the request's text frames, then wait for the client to hang up.
 
         A None sentinel ends the text. After that the client keeps the
         connection open while its audio plays, so that "stop_all_playback" can
-        still reach it; further frames from this client are ignored.
+        still reach it; further frames from this client are ignored. A client
+        that hangs up before the server finished generating stops the request,
+        so that generation does not go on for nobody.
         """
+        text_queue = session.text_queue
         text_ended = False
+        hung_up = False
         try:
-            while True:
-                frame = await _read_request(reader)
-                if frame is None:
-                    return
+            while (frame := await _read_request(reader)) is not None:
                 if text_ended:
                     continue
                 if frame.get("command") == "text":
@@ -350,11 +395,15 @@ class QttsServer:
                 elif frame.get("command") == "finish":
                     text_ended = True
                     await text_queue.put(None)
+            hung_up = True
         except asyncio.IncompleteReadError:
-            pass
+            hung_up = True
         finally:
             if not text_ended:
                 await text_queue.put(None)
+        if hung_up and not session.finished and not session.stopped:
+            logger.info("client hung up before the end, aborting generation")
+            session.stopped = True
 
     async def _send(
         self,
@@ -380,6 +429,29 @@ class QttsServer:
             logger.info("speak: stopped")
             return False
         await self._send(session, {"type": "chunk", "index": index, "text": chunk})
+        if request["verify"]:
+            try:
+                audio = await self._verified_audio(
+                    session,
+                    model,
+                    request,
+                    index,
+                    chunk,
+                )
+            except ConnectionError:
+                raise
+            # Report any speech recognition error, e.g. a failed Parakeet
+            # download, to the client like a failed TTS model load.
+            # broad-exception-caught: report the failure to the client.
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                logger.exception("verifying chunk %d failed", index)
+                await self._send(session, {"type": "error", "message": str(error)})
+                return False
+            if audio is None:
+                logger.info("speak: stopped")
+                return False
+            await self._send(session, {"type": "audio"}, audio)
+            return True
         results = await self.run_mlx(_start_chunk, model, chunk, request)
         try:
             while (audio := await self.run_mlx(_next_audio, results)) is not None:
@@ -390,6 +462,104 @@ class QttsServer:
         finally:
             await self.run_mlx(results.close)
         return True
+
+    async def _generate_attempt(
+        self,
+        session: _Session,
+        # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
+        model: Any,  # noqa: ANN401 - see _load_model
+        request: dict[str, Any],
+        chunk: str,
+        max_duration_s: float | None,
+    ) -> tuple[bytes, bool] | None:
+        """Generate one chunk into memory; None if the session was stopped.
+
+        Return the audio and whether it got longer than max_duration_s, in
+        which case generation stopped there. None for max_duration_s
+        generates without a limit.
+        """
+        pieces: list[bytes] = []
+        size = 0
+        max_size = (
+            None
+            if max_duration_s is None
+            else int(max_duration_s * model.sample_rate) * FLOAT32_BYTES
+        )
+        results = await self.run_mlx(_start_chunk, model, chunk, request)
+        try:
+            while (audio := await self.run_mlx(_next_audio, results)) is not None:
+                if session.stopped:
+                    return None
+                pieces.append(audio)
+                size += len(audio)
+                if max_size is not None and size > max_size:
+                    return b"".join(pieces), True
+        finally:
+            await self.run_mlx(results.close)
+        return b"".join(pieces), False
+
+    async def _verified_audio(
+        self,
+        session: _Session,
+        # ANN401 Dynamically typed expressions (typing.Any) are disallowed.
+        model: Any,  # noqa: ANN401 - see _load_model
+        request: dict[str, Any],
+        index: int,
+        chunk: str,
+    ) -> bytes | None:
+        """Generate a chunk until it passes the runaway checks; None if stopped.
+
+        See qtts_verify.py. The last attempt is accepted unchecked.
+        """
+        max_duration_s = qtts_verify.max_duration_s(chunk)
+        for attempt in range(1, qtts_verify.MAX_ATTEMPTS):
+            generated = await self._generate_attempt(
+                session,
+                model,
+                request,
+                chunk,
+                max_duration_s,
+            )
+            if generated is None:
+                return None
+            audio, too_long = generated
+            if too_long:
+                reason = f"audio longer than {max_duration_s:.1f} s"
+            else:
+                heard = await self.run_mlx(self.transcribe, audio, model.sample_rate)
+                if session.stopped:
+                    return None
+                rate = qtts_verify.error_rate(chunk, heard)
+                logger.info(
+                    "verify chunk %d attempt %d: error rate %.0f%%\n"
+                    "    expected: %r\n"
+                    "    heard:    %r",
+                    index,
+                    attempt,
+                    rate * 100,
+                    chunk,
+                    heard,
+                )
+                if rate <= qtts_verify.MAX_ERROR_RATE:
+                    return audio
+                reason = f"error rate {rate:.0%}"
+            logger.info("verify chunk %d attempt %d failed: %s", index, attempt, reason)
+            await self._send(
+                session,
+                {
+                    "type": "chunk_retry",
+                    "index": index,
+                    "attempt": attempt,
+                    "reason": reason,
+                },
+            )
+        logger.info(
+            "verify chunk %d: accepting attempt %d unchecked",
+            index,
+            qtts_verify.MAX_ATTEMPTS,
+        )
+        generated = await self._generate_attempt(session, model, request, chunk, None)
+        return None if generated is None else generated[0]
 
     async def _grant_play(
         self,
@@ -412,14 +582,17 @@ class QttsServer:
         """Generate the text chunk by chunk and send each audio piece once ready."""
         logger.info(
             "speak: model %s, language %s, voice %s, sampling %s, max chars %d, "
-            "seed %d",
+            "seed %d, verify %s",
             request["model"],
             request["language"],
             request["instruct"] or request["ref_audio"],
             request["sampling"],
             request["max_chars"],
             request["seed"],
+            request["verify"],
         )
+        if request["verify"]:
+            self._cancel_stt_unload()
         try:
             if request["model"] != self.model_id:
                 # The load below can take a while; tell the client first.
@@ -457,7 +630,12 @@ class QttsServer:
             session.done = True
             logger.info("speak: done (%d chunks)", index)
         finally:
+            session.finished = True
             await self.run_mlx(_release_cached_memory)
+            if request["verify"]:
+                self.stt_unload_task = asyncio.create_task(
+                    self._unload_stt_when_idle(),
+                )
 
     async def _serve_speak(
         self,
@@ -472,7 +650,7 @@ class QttsServer:
         """
         session = _Session(writer)
         self.sessions.add(session)
-        collector = asyncio.create_task(self._collect_text(reader, session.text_queue))
+        collector = asyncio.create_task(self._collect_text(reader, session))
         previous_played: asyncio.Event | None = None
         try:
             await self._send(session, {"type": "queued"})

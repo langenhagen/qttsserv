@@ -6,7 +6,8 @@ key is a CLI flag with dashes as underscores, e.g. `top_k` for `--top-k`. The
 and overrides it. See config.sample.toml.
 
 Precedence, highest first: CLI argument, `[qtts-prose]` (qtts-prose only),
-`[qtts]`, built-in default. Unknown keys and tables are errors.
+`[qtts]`, built-in default. Unknown keys and tables are errors. qtts-prose
+has its own built-in defaults, PROSE_DEFAULTS.
 
 The client turns the options into CLI flags and parses them before the real
 arguments, so argparse validates the values and the CLI wins. A `voice` or
@@ -45,11 +46,16 @@ QTTS_KEYS = (
     "prebuffer",
     "verbose",
     "read_aloud",
+    "verify",
 )
 BOOLEAN_KEYS = ("verbose", "read_aloud")
+# Booleans that take "true" or "false" on the CLI, so that the CLI can override
+# a config value either way.
+TRUE_FALSE_KEYS = ("verify",)
 
-# qtts-prose uses the full-precision model unless a config says otherwise.
-PROSE_DEFAULTS = {"precision": "bf16"}
+# qtts-prose uses the full-precision model and verifies its chunks unless a
+# config says otherwise.
+PROSE_DEFAULTS: dict[str, Any] = {"precision": "bf16", "verify": True}
 
 # Options that cannot be combined, so a higher layer replaces a lower one.
 _VOICE_KEYS = {"voice", "transcript"}
@@ -121,10 +127,12 @@ def to_argv(options: dict[str, Any]) -> list[str]:
     argv: list[str] = []
     for key, value in options.items():
         flag = "--" + key.replace("_", "-")
-        if key in BOOLEAN_KEYS:
+        if key in BOOLEAN_KEYS or key in TRUE_FALSE_KEYS:
             if not isinstance(value, bool):
                 raise SystemExit(f"qtts: {CONFIG_PATH}: {key} must be true or false")
-            if value:
+            if key in TRUE_FALSE_KEYS:
+                argv += [flag, "true" if value else "false"]
+            elif value:
                 argv.append(flag)
         else:
             argv += [flag, str(value)]

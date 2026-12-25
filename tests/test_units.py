@@ -10,6 +10,7 @@ import pytest
 
 import chunking
 import qtts_client
+import qtts_verify
 from qtts_protocol import encode_frame, model_id, read_frame
 
 HELLO_FRAME: dict[str, Any] = {
@@ -220,3 +221,30 @@ def test_main_refuses_an_existing_out_file_without_overwrite(
     assert exit_info.value.code == 2
     assert "pass --overwrite to replace" in capsys.readouterr().err
     assert out_file.read_bytes() == b"old"
+
+
+def test_normalize_keeps_only_lowercase_letters_and_digits() -> None:
+    assert qtts_verify.normalize("Die A P I, z. B. 3 Mal!") == "dieapizb3mal"
+    # casefold() spells ß as ss, so "Straße" and "Strasse" match.
+    assert qtts_verify.normalize("Straße") == qtts_verify.normalize("Strasse")
+
+
+def test_error_rate_ignores_punctuation_and_spacing() -> None:
+    assert qtts_verify.error_rate("Hello, A P I.", "hello API") == 0.0
+
+
+def test_error_rate_counts_missing_and_repeated_speech() -> None:
+    assert qtts_verify.error_rate("abcd", "abxd") == 0.25
+    assert qtts_verify.error_rate("abcd", "") == 1.0
+    assert qtts_verify.error_rate("abcd", "abcdabcdabcd") == 2.0
+
+
+def test_error_rate_passes_text_without_letters() -> None:
+    assert qtts_verify.error_rate("...", "uh") == 0.0
+
+
+def test_max_duration_grows_with_the_text() -> None:
+    assert qtts_verify.max_duration_s("") == qtts_verify.DURATION_ALLOWANCE_S
+    assert qtts_verify.max_duration_s("x" * 100) == (
+        qtts_verify.DURATION_ALLOWANCE_S + 100 * qtts_verify.MAX_SECONDS_PER_CHAR
+    )

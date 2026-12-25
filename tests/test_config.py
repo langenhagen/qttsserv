@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -26,9 +27,9 @@ def config_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def _parse(monkeypatch: pytest.MonkeyPatch, *argv: str) -> object:
+def _parse(monkeypatch: pytest.MonkeyPatch, *argv: str) -> dict[str, Any]:
     """Run the client's argument parsing up to the first request and return its args."""
-    captured: dict[str, object] = {}
+    captured: dict[str, Any] = {}
 
     def fake_speak(
         request: dict[str, object], *_args: object, **kwargs: object
@@ -59,10 +60,18 @@ def test_qtts_table_applies_to_qtts_and_qtts_prose_overrides_it(
     assert prose_options["top_k"] == 10
 
 
-def test_prose_defaults_to_full_precision_unless_configured(config_file: Path) -> None:
-    assert qtts_config.load_options("qtts-prose", set()) == {"precision": "bf16"}
-    config_file.write_text('[qtts]\nprecision = "8"\n')
-    assert qtts_config.load_options("qtts-prose", set()) == {"precision": "8"}
+def test_prose_defaults_to_full_precision_and_verify_unless_configured(
+    config_file: Path,
+) -> None:
+    assert qtts_config.load_options("qtts-prose", set()) == {
+        "precision": "bf16",
+        "verify": True,
+    }
+    config_file.write_text('[qtts]\nprecision = "8"\nverify = false\n')
+    assert qtts_config.load_options("qtts-prose", set()) == {
+        "precision": "8",
+        "verify": False,
+    }
 
 
 def test_voice_design_replaces_the_voice_of_a_lower_layer(config_file: Path) -> None:
@@ -75,6 +84,7 @@ def test_voice_design_replaces_the_voice_of_a_lower_layer(config_file: Path) -> 
     }
     assert qtts_config.load_options("qtts-prose", set()) == {
         "precision": "bf16",
+        "verify": True,
         "voice_design": "calm",
     }
 
@@ -126,6 +136,13 @@ def test_to_argv_turns_options_into_flags() -> None:
         qtts_config.to_argv({"verbose": "yes"})
 
 
+def test_to_argv_gives_verify_a_true_or_false_value() -> None:
+    assert qtts_config.to_argv({"verify": False}) == ["--verify", "false"]
+    assert qtts_config.to_argv({"verify": True}) == ["--verify", "true"]
+    with pytest.raises(SystemExit, match="verify must be true or false"):
+        qtts_config.to_argv({"verify": "yes"})
+
+
 def test_client_uses_the_config_and_the_cli_overrides_it(
     config_file: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -133,7 +150,7 @@ def test_client_uses_the_config_and_the_cli_overrides_it(
     config_file.write_text(
         '[qtts]\ntemperature = 0.7\ntop_k = 10\nmodel_size = "0.6B"\n'
     )
-    request = _parse(monkeypatch, "--top-k", "20")["request"]  # type: ignore[index]
+    request = _parse(monkeypatch, "--top-k", "20")["request"]
     assert request["sampling"]["temperature"] == 0.7
     assert request["sampling"]["top_k"] == 20
     assert "0.6B" in request["model"]
@@ -147,9 +164,55 @@ def test_client_reads_the_prose_section_from_the_environment(
         "[qtts]\ntemperature = 0.7\n[qtts-prose]\ntemperature = 0.9\n"
     )
     monkeypatch.setenv(qtts_config.SECTION_ENV, "qtts-prose")
-    request = _parse(monkeypatch)["request"]  # type: ignore[index]
+    request = _parse(monkeypatch)["request"]
     assert request["sampling"]["temperature"] == 0.9
     assert request["model"].endswith("-bf16")
+    assert request["verify"] is True
+
+
+def test_verify_is_off_by_default_and_the_cli_sets_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _parse(monkeypatch)["request"]["verify"] is False
+    request = _parse(monkeypatch, "--verify", "True")["request"]
+    assert request["verify"] is True
+
+
+def test_verify_false_on_the_cli_beats_the_prose_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(qtts_config.SECTION_ENV, "qtts-prose")
+    request = _parse(monkeypatch, "--verify", "false")["request"]
+    assert request["verify"] is False
+
+
+def test_verify_false_in_the_prose_table_beats_the_prose_default(
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_file.write_text("[qtts-prose]\nverify = false\n")
+    monkeypatch.setenv(qtts_config.SECTION_ENV, "qtts-prose")
+    assert _parse(monkeypatch)["request"]["verify"] is False
+
+
+def test_verify_false_on_the_cli_beats_a_true_in_the_config(
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_file.write_text("[qtts]\nverify = true\n")
+    assert _parse(monkeypatch)["request"]["verify"] is True
+    request = _parse(monkeypatch, "--verify", "false")["request"]
+    assert request["verify"] is False
+
+
+def test_verify_rejects_other_values(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        _parse(monkeypatch, "--verify", "maybe")
+    assert exit_info.value.code == 2
+    assert "use true or false" in capsys.readouterr().err
 
 
 def test_client_rejects_an_invalid_config_value(
@@ -169,6 +232,6 @@ def test_a_voice_design_on_the_cli_beats_the_config_voice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config_file.write_text('[qtts]\nvoice = "a.wav"\n')
-    request = _parse(monkeypatch, "--voice-design", "calm")["request"]  # type: ignore[index]
+    request = _parse(monkeypatch, "--voice-design", "calm")["request"]
     assert request["instruct"] == "calm"
     assert request["ref_audio"] is None
